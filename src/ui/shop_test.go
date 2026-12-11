@@ -62,7 +62,11 @@ func TestShopSellSelectionAfterInventoryRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := world.New(areas, items, nil, nil)
-	defer w.Close()
+	t.Cleanup(func() {
+		if err := w.Close(); err != nil {
+			t.Errorf("close shop world: %v", err)
+		}
+	})
 	ore := domain.InventoryItem{Slot: 1, ItemKey: "ore", Quantity: 1}
 	gem := domain.InventoryItem{Slot: 2, ItemKey: "gem", Quantity: 1}
 	replacement := domain.InventoryItem{Slot: 2, ItemKey: "ore", Quantity: 1}

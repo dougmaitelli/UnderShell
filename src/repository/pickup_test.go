@@ -68,7 +68,7 @@ func testPickupReceipts(t *testing.T, open func(string) (*persistence.Database, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	closeDatabase(t, &conn)
 	if _, err := conn.ExecContext(ctx, limit); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,11 @@ func testPickupReceipts(t *testing.T, open func(string) (*persistence.Database, 
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer tx.Rollback()
+			defer func() {
+				if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+					t.Errorf("rollback pickup transaction: %v", err)
+				}
+			}()
 			if _, err := tx.ExecContext(ctx, insertPickupReceipt, outcome, true); err != nil {
 				t.Fatal(err)
 			}
@@ -123,9 +127,12 @@ func (c lostAckConnector) Connect(context.Context) (driver.Conn, error) {
 
 type lostAckConn struct{ driver.Conn }
 
-func (c lostAckConn) Begin() (driver.Tx, error) {
-	tx, err := c.Conn.Begin()
-	return lostAckTx{tx}, err
+func (c lostAckConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	tx, err := c.Conn.(driver.ConnBeginTx).BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return lostAckTx{tx}, nil
 }
 
 type lostAckTx struct{ driver.Tx }

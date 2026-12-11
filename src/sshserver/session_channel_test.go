@@ -28,11 +28,20 @@ func singleSessionServer(t *testing.T) *Server {
 	return s
 }
 
+func cleanupTransport(t *testing.T, transport io.Closer) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := transport.Close(); err != nil {
+			t.Errorf("close test transport: %v", err)
+		}
+	})
+}
+
 func TestHandshakeDeadlineReturnsConnectionCapacity(t *testing.T) {
 	s := singleSessionServer(t)
 	synctest.Test(t, func(t *testing.T) {
 		local, peer := net.Pipe()
-		defer peer.Close()
+		cleanupTransport(t, peer)
 		start := time.Now()
 		go s.server.HandleConn(local)
 		// Read the greeting without completing authentication.
@@ -71,7 +80,9 @@ func localSSHClient(t *testing.T, s *Server) *gossh.Client {
 		_ = client.Close()
 		t.Fatal(err)
 	}
-	return gossh.NewClient(conn, chans, reqs)
+	sshClient := gossh.NewClient(conn, chans, reqs)
+	cleanupTransport(t, sshClient)
+	return sshClient
 }
 
 func TestShutdownDisconnectsActiveGameBeforeDrainingSaves(t *testing.T) {
@@ -85,7 +96,6 @@ func TestShutdownDisconnectsActiveGameBeforeDrainingSaves(t *testing.T) {
 			<-finish
 		})
 		client := localSSHClient(t, s)
-		defer client.Close()
 		game, err := client.NewSession()
 		if err != nil {
 			t.Fatal(err)
@@ -132,7 +142,7 @@ func TestShutdownDisconnectsIncompleteHandshake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := singleSessionServer(t)
 		local, peer := net.Pipe()
-		defer peer.Close()
+		cleanupTransport(t, peer)
 		go s.server.HandleConn(local)
 		greeting := make([]byte, 255)
 		if n, err := peer.Read(greeting); err != nil || !strings.HasPrefix(string(greeting[:n]), "SSH-2.0-") {
@@ -159,7 +169,6 @@ func TestSessionChannelLifetime(t *testing.T) {
 			<-finish
 		})
 		client := localSSHClient(t, s)
-		defer client.Close()
 		open := func() *gossh.Session {
 			t.Helper()
 			session, err := client.NewSession()
@@ -209,13 +218,12 @@ func TestAuthenticatedIdleDeadline(t *testing.T) {
 	s := singleSessionServer(t)
 	synctest.Test(t, func(t *testing.T) {
 		client := localSSHClient(t, s)
-		defer client.Close()
 		time.Sleep(4 * time.Minute)
-		session, err := client.NewSession() // Traffic after the handshake deadline resets idle time.
-		if err != nil {
+		// Traffic after the handshake deadline resets idle time. The idle
+		// disconnect below closes this session along with the transport.
+		if _, err := client.NewSession(); err != nil {
 			t.Fatal(err)
 		}
-		defer session.Close()
 		synctest.Wait()
 		lastActivity := time.Now()
 		_ = client.Wait()

@@ -63,7 +63,7 @@ func OpenSQLite(path string) (*Database, error) {
 // the DSN or its parser errors in diagnostics: both can contain credentials.
 func OpenPostgreSQL(dsn string) (*Database, error) {
 	scheme, _, found := strings.Cut(dsn, "://")
-	if !found || !(strings.EqualFold(scheme, "postgres") || strings.EqualFold(scheme, "postgresql")) {
+	if !found || (!strings.EqualFold(scheme, "postgres") && !strings.EqualFold(scheme, "postgresql")) {
 		return nil, errors.New("DATABASE_URL must start with postgres:// or postgresql://")
 	}
 	// pgdriver silently ignores malformed query parameters via url.URL.Query.

@@ -65,6 +65,7 @@ type characterCreatedMsg struct {
 
 type worldJoinedMsg struct {
 	session world.Session
+	err     error
 }
 
 type worldSnapshotMsg struct {
@@ -85,15 +86,7 @@ type worldKickedMsg struct {
 }
 
 type playerMovedMsg struct {
-	player world.Player
-	moved  bool
-}
-
-type positionSavedMsg struct {
-	err error
-}
-type progressSavedMsg struct {
-	err error
+	moved bool
 }
 
 type movementTickMsg struct{}
@@ -106,7 +99,7 @@ type itemStoredMsg struct {
 	itemName  string
 	err       error
 }
-type skillSpentMsg struct{ player world.Player }
+type skillSpentMsg struct{}
 type eventExpiredMsg struct{ id uint64 }
 type chatSentMsg struct{ ok bool }
 type adminCommandMsg struct {
@@ -254,15 +247,7 @@ func (m *gameModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateInventoryConsumable(msg)
 	case skillSpentMsg:
 		m.skills.finishSpend()
-		if msg.player.ID == 0 {
-			m.reuseLastView()
-			return m, nil
-		}
-		m.character.SkillPoints = msg.player.SkillPoints
-		m.character.Attack = msg.player.Attack
-		m.character.Defense = msg.player.Defense
-		m.character.Vitality = msg.player.Vitality
-		return m, m.saveProgress()
+		return m, nil
 	case characterCreatedMsg:
 		m.creating = false
 		if msg.err != nil {
@@ -346,27 +331,11 @@ func (m *gameModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case playerMovedMsg:
 		m.movement.inFlight = false
-		if msg.player.ID == 0 {
-			m.reuseLastView()
-			return m, nil
-		}
 		if !msg.moved {
 			m.reuseLastView()
 			return m, nil
 		}
-		m.character.AreaID = msg.player.AreaID
-		m.character.X, m.character.Y = msg.player.X, msg.player.Y
-		return m, tea.Batch(m.savePosition(), m.movement.step())
-	case positionSavedMsg:
-		m.reuseLastView()
-		if msg.err != nil {
-			m.log.Error("save position", "character_id", m.character.ID, "error", msg.err)
-		}
-	case progressSavedMsg:
-		m.reuseLastView()
-		if msg.err != nil {
-			m.log.Error("save progress", "character_id", m.character.ID, "error", msg.err)
-		}
+		return m, m.movement.step()
 	}
 	return m, nil
 }

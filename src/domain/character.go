@@ -49,6 +49,20 @@ type Character struct {
 	Gold        int
 }
 
+// CharacterCheckpoint is the location and progression saved together by the world.
+// Gold belongs to economic transactions and is not part of a checkpoint.
+type CharacterCheckpoint struct {
+	AreaID      string
+	X           int
+	Y           int
+	Level       int
+	Experience  int64
+	SkillPoints int
+	Attack      int
+	Defense     int
+	Vitality    int
+}
+
 func ValidateCharacterName(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if utf8.RuneCountInString(value) < 3 || utf8.RuneCountInString(value) > 20 {

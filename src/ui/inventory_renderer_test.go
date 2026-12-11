@@ -144,7 +144,11 @@ func TestEquipmentStatsAreDerivedFromEquippedInventoryReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := world.New(areas, items, nil, nil)
-	defer manager.Close()
+	t.Cleanup(func() {
+		if err := manager.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	inventory := &domain.Inventory{
 		CharacterID: 1,
 		Items: []domain.InventoryItem{

@@ -32,16 +32,13 @@ func (m *gameModel) createCharacter(name string) tea.Cmd {
 
 func (m *gameModel) joinWorld() tea.Cmd {
 	return func() tea.Msg {
-		session := m.world.Join(world.Player{
+		ctx, cancel := m.databaseContext()
+		defer cancel()
+		session, err := m.world.JoinContext(ctx, world.Player{
 			ID: m.character.ID, Name: m.character.Name, Role: m.character.Role,
-			AreaID: m.character.AreaID, X: m.character.X, Y: m.character.Y,
-			Level: m.character.Level, Experience: m.character.Experience,
-			SkillPoints: m.character.SkillPoints,
-			Attack:      m.character.Attack, Defense: m.character.Defense,
-			Vitality:       m.character.Vitality,
 			EquipmentStats: m.equipmentStats(m.inventory),
 		})
-		return worldJoinedMsg{session: session}
+		return worldJoinedMsg{session: session, err: err}
 	}
 }
 
@@ -52,7 +49,6 @@ func (m *gameModel) movePlayer(dx, dy int) tea.Cmd {
 			m.character.ID, m.connection.session.Token, dx, dy,
 		)
 		return playerMovedMsg{
-			player: player,
 			moved: player.ID != 0 &&
 				(player.AreaID != areaID || player.X != x || player.Y != y),
 		}
@@ -75,9 +71,8 @@ func (m *gameModel) spendSkill(key string) tea.Cmd {
 	skills := map[string]string{"1": "attack", "2": "defense", "3": "vitality"}
 	skill := skills[key]
 	return func() tea.Msg {
-		return skillSpentMsg{player: m.world.SpendSkillPoint(
-			m.character.ID, m.connection.session.Token, skill,
-		)}
+		m.world.SpendSkillPoint(m.character.ID, m.connection.session.Token, skill)
+		return skillSpentMsg{}
 	}
 }
 
@@ -142,31 +137,6 @@ func (m *gameModel) storePickup(drop world.GroundItem) tea.Cmd {
 	}
 }
 
-func (m *gameModel) savePosition() tea.Cmd {
-	id, areaID, x, y := m.character.ID, m.character.AreaID, m.character.X, m.character.Y
-	return func() tea.Msg {
-		ctx, cancel := m.databaseContext()
-		defer cancel()
-		return positionSavedMsg{err: m.repositories.Characters.UpdateLocation(
-			ctx, id, areaID, x, y,
-		)}
-	}
-}
-
-func (m *gameModel) saveProgress() tea.Cmd {
-	id := m.character.ID
-	level, experience, skillPoints := m.character.Level, m.character.Experience, m.character.SkillPoints
-	attack, defense, vitality := m.character.Attack, m.character.Defense, m.character.Vitality
-	return func() tea.Msg {
-		ctx, cancel := m.databaseContext()
-		defer cancel()
-		return progressSavedMsg{err: m.repositories.Characters.UpdateProgress(
-			ctx, id, level, experience, skillPoints,
-			attack, defense, vitality,
-		)}
-	}
-}
-
 func waitForSnapshot(updates <-chan world.Snapshot) tea.Cmd {
 	return func() tea.Msg {
 		snapshot, ok := <-updates
@@ -197,7 +167,9 @@ func waitForChatMessage(messages <-chan world.ChatMessage) tea.Cmd {
 
 func (m *gameModel) leaveWorld() {
 	if m.connection.joined {
-		m.world.Leave(m.character.ID, m.connection.session.Token)
+		if err := m.world.Leave(m.character.ID, m.connection.session.Token); err != nil {
+			m.log.Error("leave world", "character_id", m.character.ID, "error", err)
+		}
 		m.connection.joined = false
 	}
 	m.cancel()

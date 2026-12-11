@@ -146,6 +146,10 @@ func (r *Runner) Run(session ssh.Session, identity Identity) {
 	finalModel, runErr := program.Run()
 	if final, ok := finalModel.(*gameModel); ok {
 		final.leaveWorld()
+		if err := final.connection.joinErr; err != nil {
+			r.log.Error("join world", "character_id", final.character.ID, "error", err)
+			_, _ = io.WriteString(session, "The game could not load your character. Please try again.\n")
+		}
 	}
 	if runErr != nil &&
 		!errors.Is(runErr, context.Canceled) &&

@@ -17,14 +17,8 @@ import (
 func TestChatCommandsRequireAdminAndDefaultTargetToSender(t *testing.T) {
 	handler, manager, characters, _, adminPlayer, userPlayer := testHandler(t)
 
-	adminSession := manager.Join(world.Player{
-		ID: adminPlayer.ID, Name: adminPlayer.Name, Role: domain.CharacterRoleAdmin,
-		AreaID: "meadow", X: 1, Y: 1, Level: 1,
-	})
-	userSession := manager.Join(world.Player{
-		ID: userPlayer.ID, Name: userPlayer.Name, Role: domain.CharacterRoleUser,
-		AreaID: "meadow", X: 2, Y: 1, Level: 1,
-	})
+	adminSession := mustJoin(t, manager, adminPlayer)
+	userSession := mustJoin(t, manager, userPlayer)
 
 	if _, err := handler.ExecuteChat(
 		context.Background(),
@@ -62,14 +56,8 @@ func TestChatCommandsRequireAdminAndDefaultTargetToSender(t *testing.T) {
 
 func TestConsoleCommandsRequireTargetsAndMutateNamedPlayers(t *testing.T) {
 	handler, manager, characters, inventories, adminPlayer, userPlayer := testHandler(t)
-	manager.Join(world.Player{
-		ID: adminPlayer.ID, Name: adminPlayer.Name, Role: domain.CharacterRoleAdmin,
-		AreaID: "meadow", X: 1, Y: 1, Level: 1,
-	})
-	manager.Join(world.Player{
-		ID: userPlayer.ID, Name: userPlayer.Name, Role: domain.CharacterRoleUser,
-		AreaID: "meadow", X: 2, Y: 1, Level: 1,
-	})
+	mustJoin(t, manager, adminPlayer)
+	mustJoin(t, manager, userPlayer)
 
 	if _, err := handler.ExecuteConsole(
 		context.Background(), "/exp 125",
@@ -137,14 +125,8 @@ func TestConsoleCommandsRequireTargetsAndMutateNamedPlayers(t *testing.T) {
 
 func TestOnlyAdminsPromoteAndModeratorsCanRunOtherCommands(t *testing.T) {
 	handler, manager, characters, _, adminPlayer, userPlayer := testHandler(t)
-	adminSession := manager.Join(world.Player{
-		ID: adminPlayer.ID, Name: adminPlayer.Name, Role: domain.CharacterRoleAdmin,
-		AreaID: "meadow", X: 1, Y: 1, Level: 1,
-	})
-	userSession := manager.Join(world.Player{
-		ID: userPlayer.ID, Name: userPlayer.Name, Role: domain.CharacterRoleUser,
-		AreaID: "meadow", X: 2, Y: 1, Level: 1,
-	})
+	adminSession := mustJoin(t, manager, adminPlayer)
+	userSession := mustJoin(t, manager, userPlayer)
 
 	message, err := handler.ExecuteChat(
 		context.Background(),
@@ -268,14 +250,8 @@ func TestOnlyAdminsPromoteAndModeratorsCanRunOtherCommands(t *testing.T) {
 
 func TestAdminBanDisconnectsPersistsAndUnbanWorksOffline(t *testing.T) {
 	handler, manager, characters, _, adminPlayer, userPlayer := testHandler(t)
-	adminSession := manager.Join(world.Player{
-		ID: adminPlayer.ID, Name: adminPlayer.Name, Role: domain.CharacterRoleAdmin,
-		AreaID: "meadow", X: 1, Y: 1, Level: 1,
-	})
-	userSession := manager.Join(world.Player{
-		ID: userPlayer.ID, Name: userPlayer.Name, Role: domain.CharacterRoleUser,
-		AreaID: "meadow", X: 2, Y: 1, Level: 1,
-	})
+	adminSession := mustJoin(t, manager, adminPlayer)
+	userSession := mustJoin(t, manager, userPlayer)
 
 	message, err := handler.ExecuteChat(
 		context.Background(),
@@ -330,14 +306,8 @@ func TestAdminBanDisconnectsPersistsAndUnbanWorksOffline(t *testing.T) {
 
 func TestAdminCanPromoteModeratorToAdministrator(t *testing.T) {
 	handler, manager, characters, _, adminPlayer, userPlayer := testHandler(t)
-	adminSession := manager.Join(world.Player{
-		ID: adminPlayer.ID, Name: adminPlayer.Name, Role: domain.CharacterRoleAdmin,
-		AreaID: "meadow", X: 1, Y: 1, Level: 1,
-	})
-	manager.Join(world.Player{
-		ID: userPlayer.ID, Name: userPlayer.Name, Role: domain.CharacterRoleUser,
-		AreaID: "meadow", X: 2, Y: 1, Level: 1,
-	})
+	adminSession := mustJoin(t, manager, adminPlayer)
+	mustJoin(t, manager, userPlayer)
 
 	if _, err := handler.ExecuteChat(
 		context.Background(),
@@ -391,14 +361,8 @@ func TestAdminCanPromoteModeratorToAdministrator(t *testing.T) {
 
 func TestMaintenanceModeAllowsOnlyStaffConnections(t *testing.T) {
 	handler, manager, _, _, adminPlayer, userPlayer := testHandler(t)
-	adminSession := manager.Join(world.Player{
-		ID: adminPlayer.ID, Name: adminPlayer.Name, Role: domain.CharacterRoleAdmin,
-		AreaID: "meadow", X: 1, Y: 1, Level: 1,
-	})
-	userSession := manager.Join(world.Player{
-		ID: userPlayer.ID, Name: userPlayer.Name, Role: domain.CharacterRoleUser,
-		AreaID: "meadow", X: 2, Y: 1, Level: 1,
-	})
+	adminSession := mustJoin(t, manager, adminPlayer)
+	userSession := mustJoin(t, manager, userPlayer)
 
 	if _, err := handler.ExecuteChat(
 		context.Background(),
@@ -477,10 +441,7 @@ func TestMaintenanceModeAllowsOnlyStaffConnections(t *testing.T) {
 
 func TestConsoleReportsEachLineAndRequiresSlashPrefix(t *testing.T) {
 	handler, manager, _, _, adminPlayer, _ := testHandler(t)
-	manager.Join(world.Player{
-		ID: adminPlayer.ID, Name: adminPlayer.Name, Role: domain.CharacterRoleAdmin,
-		AreaID: "meadow", X: 1, Y: 1, Level: 1,
-	})
+	mustJoin(t, manager, adminPlayer)
 	var output strings.Builder
 	err := handler.RunConsole(
 		context.Background(),
@@ -499,6 +460,17 @@ func TestConsoleReportsEachLineAndRequiresSlashPrefix(t *testing.T) {
 		!strings.Contains(output.String(), "Server message sent.") {
 		t.Fatalf("console output = %q", output.String())
 	}
+}
+
+func mustJoin(t *testing.T, manager *world.Manager, char *domain.Character) world.Session {
+	t.Helper()
+	session, err := manager.JoinContext(context.Background(), world.Player{
+		ID: char.ID, Name: char.Name, Role: char.Role,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
 }
 
 func testHandler(t *testing.T) (
@@ -571,8 +543,19 @@ func testHandler(t *testing.T) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := world.New(areas, items, nil, nil)
-	t.Cleanup(manager.Close)
+	for i, player := range []*domain.Character{adminPlayer, userPlayer} {
+		if err := characters.SaveCheckpoint(ctx, player.ID, domain.CharacterCheckpoint{
+			AreaID: "meadow", X: i + 1, Y: 1, Level: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := world.NewPersistent(areas, items, nil, nil, characters)
+	t.Cleanup(func() {
+		if err := manager.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return New(characters, inventories, items, manager),
 		manager, characters, inventories, adminPlayer, userPlayer
 }

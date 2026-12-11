@@ -2,6 +2,7 @@
 package world
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -23,6 +24,9 @@ type Manager struct {
 	events    chan any
 	done      chan struct{}
 	closeOnce sync.Once
+	runtime   sync.WaitGroup
+	saves     *checkpointQueue
+	closeErr  error
 }
 
 var ErrWorldClosed = errors.New("world is closed")
@@ -33,11 +37,21 @@ func New(
 	enemies *enemy.Enemies,
 	quests *quest.Quests,
 ) *Manager {
+	return NewPersistent(areas, items, enemies, quests, nil)
+}
+
+func NewPersistent(
+	areas *Areas, items *item.Items, enemies *enemy.Enemies, quests *quest.Quests,
+	store CheckpointStore,
+) *Manager {
 	m := &Manager{
 		areas: areas, items: items, enemies: enemies, quests: quests,
 		events: make(chan any), done: make(chan struct{}),
 	}
-	go m.run()
+	if store != nil {
+		m.saves = newCheckpointQueue(store)
+	}
+	m.runtime.Go(m.run)
 	return m
 }
 
@@ -51,7 +65,25 @@ func (m *Manager) NPC(id string) (*npc.Definition, *Area, bool) {
 	return m.areas.NPC(id)
 }
 
-func (m *Manager) Close() { m.closeOnce.Do(func() { close(m.done) }) }
+func (m *Manager) Close() error {
+	m.closeOnce.Do(func() {
+		close(m.done)
+		m.runtime.Wait() // No further world mutations can enqueue a save.
+		if m.saves != nil {
+			m.closeErr = m.saves.close()
+		}
+	})
+	return m.closeErr
+}
+
+// FlushCharacter waits for writes accepted so far; cancelling the wait does
+// not cancel persistence. Later movement cannot delay this caller indefinitely.
+func (m *Manager) FlushCharacter(ctx context.Context, id int64) error {
+	if m.saves == nil {
+		return nil
+	}
+	return m.saves.flush(ctx, id)
+}
 
 func request[T any](m *Manager, build func(chan T) any) (T, bool) {
 	select {
@@ -76,11 +108,31 @@ func request[T any](m *Manager, build func(chan T) any) (T, bool) {
 	}
 }
 
-func (m *Manager) Join(player Player) Session {
-	result, _ := request(m, func(reply chan Session) any {
-		return joinRequest{player: player, reply: reply}
-	})
-	return result
+func (m *Manager) JoinContext(ctx context.Context, player Player) (Session, error) {
+	var save *characterSave
+	if m.saves != nil {
+		var err error
+		save, err = m.saves.acquire(ctx, player.ID)
+		if err != nil {
+			return Session{}, err
+		}
+	}
+	reply := make(chan Session, 1)
+	select {
+	case m.events <- joinRequest{player: player, save: save, reply: reply}:
+		// The world now owns the pin and releases it when membership ends.
+		return <-reply, nil
+	case <-ctx.Done():
+		if save != nil {
+			save.release()
+		}
+		return Session{}, ctx.Err()
+	case <-m.done:
+		if save != nil {
+			save.release()
+		}
+		return Session{}, ErrWorldClosed
+	}
 }
 
 func (m *Manager) Move(id int64, token string, dx, dy int) Player {
@@ -256,11 +308,16 @@ func (m *Manager) KickPlayer(name, reason string) (Player, error) {
 	return result.player, result.err
 }
 
-func (m *Manager) Leave(id int64, token string) {
-	select {
-	case m.events <- leaveRequest{id: id, token: token}:
-	case <-m.done:
+func (m *Manager) Leave(id int64, token string) error {
+	left, _ := request(m, func(reply chan bool) any {
+		return leaveRequest{id: id, token: token, reply: reply}
+	})
+	if !left {
+		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), checkpointTimeout)
+	defer cancel()
+	return m.FlushCharacter(ctx, id)
 }
 
 // DefeatEnemy removes a live enemy. Its owning spawn begins its respawn timer.

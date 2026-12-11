@@ -31,6 +31,36 @@ func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
 		t.Fatalf("reset PostgreSQL test data: %v", err)
 	}
 
+	t.Run("checkpoint and first purchase", func(t *testing.T) {
+		ctx := context.Background()
+		character := createIntegrationCharacter(t, database, "checkpoint")
+		characters := NewCharacterRepository(database.ORM())
+		shops := NewShopRepository(database.ORM())
+		checkpoint := domain.CharacterCheckpoint{AreaID: "cavern", X: 4, Y: 9, Level: 3, Experience: 17}
+		var purchaseStarted atomic.Bool
+		runConcurrently(t, 2, func() error {
+			if purchaseStarted.Swap(true) {
+				return characters.SaveCheckpoint(ctx, character.ID, checkpoint)
+			}
+			_, err := shops.BuyItem(ctx, character.ID, "health_potion", 10, 7)
+			return err
+		})
+		loaded, err := characters.LoadCheckpoint(ctx, character.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded != checkpoint {
+			t.Fatalf("checkpoint after purchase = %+v, want %+v", loaded, checkpoint)
+		}
+		gold, err := characterGold(ctx, database.ORM(), character.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gold != domain.DefaultStartingGold-7 {
+			t.Fatalf("gold after checkpoint = %d, want %d", gold, domain.DefaultStartingGold-7)
+		}
+	})
+
 	t.Run("sale", func(t *testing.T) {
 		ctx := context.Background()
 		character := createIntegrationCharacter(t, database, "sale")
@@ -192,6 +222,8 @@ func createIntegrationCharacter(
 
 func integrationCharacterName(suffix string) string {
 	switch suffix {
+	case "checkpoint":
+		return "PgTraveler"
 	case "sale":
 		return "PgSeller"
 	case "quest":

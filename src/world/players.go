@@ -12,6 +12,7 @@ var ErrPlayerNotOnline = errors.New("player is not online")
 
 type activePlayer struct {
 	Player
+	save     *characterSave
 	token    string
 	updates  chan Snapshot
 	events   chan Event
@@ -35,6 +36,7 @@ func (s *playerSystem) activeAreas() map[string]bool {
 
 func (s *playerSystem) join(
 	player Player,
+	save *characterSave,
 	chatHistory []ChatMessage,
 	snapshot func(*activePlayer) Snapshot,
 ) Session {
@@ -43,16 +45,21 @@ func (s *playerSystem) join(
 		changedAreas[previous.AreaID] = true
 		closePlayer(previous, "This character connected from another session.")
 	}
+	if save != nil {
+		save.restore(&player)
+	}
 	s.place(&player)
 	changedAreas[player.AreaID] = true
 	active := &activePlayer{
 		Player:  player,
+		save:    save,
 		token:   newToken(),
 		updates: make(chan Snapshot, 1),
 		events:  make(chan Event, 32),
 		chats:   make(chan ChatMessage, 32),
 		kicked:  make(chan string, 1),
 	}
+	active.record() // Persist spawn corrections even if the player never moves.
 	s.live[active.ID] = active
 	for _, message := range chatHistory {
 		active.chats <- message
@@ -104,6 +111,7 @@ func (s *playerSystem) move(
 	if player.AreaID != previousAreaID ||
 		player.X != previousX ||
 		player.Y != previousY {
+		player.record()
 		broadcast()
 	}
 	return player.Player
@@ -182,6 +190,7 @@ func (s *playerSystem) moveActive(player *activePlayer, dx, dy int) {
 func (s *playerSystem) respawn(player *activePlayer) {
 	spawnArea, spawn := s.areas.DefaultSpawn()
 	player.respawn(spawnArea.ID, spawn)
+	player.record()
 }
 
 func (p *activePlayer) respawn(areaID string, spawn Point) {
@@ -265,6 +274,9 @@ func (s *playerSystem) closeAll() {
 }
 
 func closePlayer(player *activePlayer, reason string) {
+	if player.save != nil {
+		player.save.release()
+	}
 	if reason != "" {
 		player.kicked <- reason
 	}

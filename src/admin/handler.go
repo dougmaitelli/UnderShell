@@ -298,8 +298,8 @@ func (h *Handler) giveExperience(
 	if err != nil {
 		return "", playerError(target, err)
 	}
-	if err := h.saveProgress(ctx, player); err != nil {
-		return "", err
+	if err := h.world.FlushCharacter(ctx, player.ID); err != nil {
+		return "", fmt.Errorf("save granted progress: %w", err)
 	}
 	return fmt.Sprintf("Granted %d XP to %s.", amount, player.Name), nil
 }
@@ -323,8 +323,8 @@ func (h *Handler) giveLevels(
 	if err != nil {
 		return "", playerError(target, err)
 	}
-	if err := h.saveProgress(ctx, player); err != nil {
-		return "", err
+	if err := h.world.FlushCharacter(ctx, player.ID); err != nil {
+		return "", fmt.Errorf("save granted progress: %w", err)
 	}
 	return fmt.Sprintf("Granted %d level(s) to %s.", amount, player.Name), nil
 }
@@ -382,9 +382,7 @@ func (h *Handler) teleportArea(
 	if err != nil {
 		return "", playerError(target, err)
 	}
-	if err := h.characters.UpdateLocation(
-		ctx, player.ID, player.AreaID, player.X, player.Y,
-	); err != nil {
+	if err := h.world.FlushCharacter(ctx, player.ID); err != nil {
 		return "", fmt.Errorf("save teleport: %w", err)
 	}
 	return fmt.Sprintf("Teleported %s to %s.", player.Name, args[0]), nil
@@ -405,22 +403,10 @@ func (h *Handler) teleportPlayer(
 	if err != nil {
 		return "", playerError(target, err)
 	}
-	if err := h.characters.UpdateLocation(
-		ctx, player.ID, player.AreaID, player.X, player.Y,
-	); err != nil {
+	if err := h.world.FlushCharacter(ctx, player.ID); err != nil {
 		return "", fmt.Errorf("save teleport: %w", err)
 	}
 	return fmt.Sprintf("Teleported %s to %s.", player.Name, args[0]), nil
-}
-
-func (h *Handler) saveProgress(ctx context.Context, player world.Player) error {
-	if err := h.characters.UpdateProgress(
-		ctx, player.ID, player.Level, player.Experience, player.SkillPoints,
-		player.Attack, player.Defense, player.Vitality,
-	); err != nil {
-		return fmt.Errorf("save granted progress: %w", err)
-	}
-	return nil
 }
 
 func (h *Handler) findItem(value string) (*item.Definition, bool) {

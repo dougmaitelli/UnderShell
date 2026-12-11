@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -30,7 +31,7 @@ func main() {
 	}
 }
 
-func run(log *slog.Logger) error {
+func run(log *slog.Logger) (err error) {
 	cfg := config.Load()
 
 	database, err := persistence.Open(cfg.DatabaseSource())
@@ -84,8 +85,8 @@ func run(log *slog.Logger) error {
 	); err != nil {
 		return fmt.Errorf("validate default spawn: %w", err)
 	}
-	worldManager := world.New(areas, items, enemies, quests)
-	defer worldManager.Close()
+	worldManager := world.NewPersistent(areas, items, enemies, quests, characters)
+	defer func() { err = errors.Join(err, worldManager.Close()) }()
 	adminCommands := admin.New(characters, inventories, items, worldManager)
 
 	runner := ui.New(ui.Repositories{

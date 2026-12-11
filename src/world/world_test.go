@@ -19,7 +19,7 @@ func TestManagerCloseIsIdempotentAndAPIsReturnAfterShutdown(t *testing.T) {
 		closers.Add(1)
 		go func() {
 			defer closers.Done()
-			manager.Close()
+			closeTestWorld(t, manager)
 		}()
 	}
 	closers.Wait()
@@ -27,8 +27,8 @@ func TestManagerCloseIsIdempotentAndAPIsReturnAfterShutdown(t *testing.T) {
 	completed := make(chan struct{})
 	go func() {
 		defer close(completed)
-		if session := manager.Join(Player{ID: 1}); session.Token != "" {
-			t.Errorf("join after shutdown returned session %#v", session)
+		if _, err := manager.JoinContext(t.Context(), Player{ID: 1}); !errors.Is(err, ErrWorldClosed) {
+			t.Errorf("join after shutdown error = %v", err)
 		}
 		if player := manager.Move(1, "token", 1, 0); player.ID != 0 {
 			t.Errorf("move after shutdown returned player %#v", player)
@@ -60,7 +60,7 @@ func TestRequestReturnsWhenWorldClosesWhileWaitingForReply(t *testing.T) {
 	completed := make(chan bool, 1)
 	go func() { completed <- manager.DefeatEnemy(1) }()
 	reply := <-accepted
-	manager.Close()
+	closeTestWorld(t, manager)
 	select {
 	case result := <-completed:
 		if result {
@@ -80,10 +80,10 @@ func TestRequestReturnsWhenWorldClosesWhileWaitingForReply(t *testing.T) {
 
 func TestPlayersOnlySeeOthersInTheirArea(t *testing.T) {
 	manager := New(testAreas(t), nil, nil, nil)
-	defer manager.Close()
+	defer closeTestWorld(t, manager)
 
-	first := manager.Join(Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1})
-	second := manager.Join(Player{ID: 2, Name: "Rowan", AreaID: "meadow", X: 2, Y: 1})
+	first := joinTestPlayer(t, manager, Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1})
+	second := joinTestPlayer(t, manager, Player{ID: 2, Name: "Rowan", AreaID: "meadow", X: 2, Y: 1})
 	receiveSnapshot(t, first.Updates)
 	snapshot := receiveSnapshot(t, second.Updates)
 	if len(snapshot.Players) != 2 {
@@ -106,13 +106,13 @@ func TestPlayersOnlySeeOthersInTheirArea(t *testing.T) {
 
 func TestJoiningAnotherAreaDoesNotRedrawExistingPlayers(t *testing.T) {
 	manager := New(testAreas(t), nil, nil, nil)
-	defer manager.Close()
+	defer closeTestWorld(t, manager)
 
-	first := manager.Join(Player{
+	first := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1,
 	})
 	receiveSnapshot(t, first.Updates)
-	second := manager.Join(Player{
+	second := joinTestPlayer(t, manager, Player{
 		ID: 2, Name: "Rowan", AreaID: "cavern", X: 1, Y: 1,
 	})
 	receiveSnapshot(t, second.Updates)
@@ -129,8 +129,8 @@ func TestMovementRateIsLimitedAndOnlyAcceptedMovesBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(areas, nil, nil, nil)
-	defer manager.Close()
-	session := manager.Join(Player{
+	defer closeTestWorld(t, manager)
+	session := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "road", X: 1, Y: 1,
 	})
 	receiveSnapshot(t, session.Updates)
@@ -174,9 +174,9 @@ func TestAuthoritativeMovementIntervalsMatchAxis(t *testing.T) {
 
 func TestWallsBlockMovementAndReconnectReplacesSession(t *testing.T) {
 	manager := New(testAreas(t), nil, nil, nil)
-	defer manager.Close()
+	defer closeTestWorld(t, manager)
 
-	first := manager.Join(Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1})
+	first := joinTestPlayer(t, manager, Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1})
 	receiveSnapshot(t, first.Updates)
 
 	blocked := manager.Move(1, first.Token, 0, -1)
@@ -185,7 +185,7 @@ func TestWallsBlockMovementAndReconnectReplacesSession(t *testing.T) {
 	}
 	assertNoSnapshot(t, first.Updates)
 
-	replacement := manager.Join(Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1})
+	replacement := joinTestPlayer(t, manager, Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1})
 	select {
 	case reason := <-first.Kicked:
 		if reason != "This character connected from another session." {
@@ -207,9 +207,9 @@ func TestUnknownOrBlockedSavedLocationUsesDefaultSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(areas, nil, nil, nil)
-	defer manager.Close()
+	defer closeTestWorld(t, manager)
 
-	session := manager.Join(Player{ID: 1, Name: "Aria", AreaID: "missing", X: 99, Y: 99})
+	session := joinTestPlayer(t, manager, Player{ID: 1, Name: "Aria", AreaID: "missing", X: 99, Y: 99})
 	snapshot := receiveSnapshot(t, session.Updates)
 	assertPlayer(t, snapshot, 1, "cavern", 1, 1)
 	if snapshot.Players[0].Health != playerMaxHealth ||
@@ -231,8 +231,8 @@ func TestHealthConsumableRestoresHealthWithoutExceedingMaximum(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(testAreas(t), items, nil, nil)
-	defer manager.Close()
-	session := manager.Join(Player{
+	defer closeTestWorld(t, manager)
+	session := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1,
 		Health: 6, MaxHealth: 10,
 	})
@@ -257,8 +257,8 @@ func TestHealthConsumableRestoresHealthWithoutExceedingMaximum(t *testing.T) {
 
 func TestEquipmentStatsAffectCombatAndMaximumHealth(t *testing.T) {
 	manager := New(testAreas(t), nil, nil, nil)
-	defer manager.Close()
-	session := manager.Join(Player{
+	defer closeTestWorld(t, manager)
+	session := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1,
 		Attack: 2, Defense: 1, Vitality: 1,
 	})
@@ -323,9 +323,9 @@ func TestEnemiesSpawnToCapAndRespawnInsideTheirArea(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(areas, nil, enemies, nil)
-	defer manager.Close()
+	defer closeTestWorld(t, manager)
 
-	session := manager.Join(Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1})
+	session := joinTestPlayer(t, manager, Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1})
 	snapshot := receiveSnapshot(t, session.Updates)
 	assertEnemiesInSpawn(t, snapshot, 2)
 	canonicalEnemy, _ := enemies.Enemy("slime")
@@ -395,9 +395,9 @@ func TestMultipleEnemySpawnRegionsPopulateIndependently(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(areas, nil, enemies, nil)
-	defer manager.Close()
+	defer closeTestWorld(t, manager)
 
-	session := manager.Join(Player{
+	session := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "field", X: 5, Y: 1,
 	})
 	snapshot := receiveSnapshot(t, session.Updates)
@@ -458,8 +458,8 @@ func TestAttackDamagesAndDefeatsNearbyEnemy(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(areas, items, enemies, nil)
-	defer manager.Close()
-	session := manager.Join(Player{
+	defer closeTestWorld(t, manager)
+	session := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1, Attack: 1,
 	})
 	snapshot := receiveSnapshot(t, session.Updates)
@@ -552,8 +552,8 @@ func TestExperienceCurveSupportsMultipleLevels(t *testing.T) {
 
 func TestSkillPointsUpgradePlayerAttributes(t *testing.T) {
 	manager := New(testAreas(t), nil, nil, nil)
-	defer manager.Close()
-	session := manager.Join(Player{
+	defer closeTestWorld(t, manager)
+	session := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1,
 		Level: 4, SkillPoints: 3,
 	})
@@ -587,12 +587,12 @@ func TestSkillPointsUpgradePlayerAttributes(t *testing.T) {
 
 func TestGlobalChatBroadcastsAndPreloadsLatestTenMessages(t *testing.T) {
 	manager := New(testAreas(t), nil, nil, nil)
-	defer manager.Close()
-	first := manager.Join(Player{
+	defer closeTestWorld(t, manager)
+	first := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", Role: domain.CharacterRoleAdmin,
 		AreaID: "meadow", X: 1, Y: 1,
 	})
-	second := manager.Join(Player{ID: 2, Name: "Rowan", AreaID: "cavern", X: 1, Y: 1})
+	second := joinTestPlayer(t, manager, Player{ID: 2, Name: "Rowan", AreaID: "cavern", X: 1, Y: 1})
 	receiveSnapshot(t, first.Updates)
 	receiveSnapshot(t, second.Updates)
 
@@ -615,7 +615,7 @@ func TestGlobalChatBroadcastsAndPreloadsLatestTenMessages(t *testing.T) {
 			t.Fatal("valid chat message was rejected")
 		}
 	}
-	third := manager.Join(Player{ID: 3, Name: "Mira", AreaID: "meadow", X: 1, Y: 1})
+	third := joinTestPlayer(t, manager, Player{ID: 3, Name: "Mira", AreaID: "meadow", X: 1, Y: 1})
 	receiveSnapshot(t, third.Updates)
 	for index := 1; index < 11; index++ {
 		message := receiveChat(t, third.Chats)
@@ -628,11 +628,11 @@ func TestGlobalChatBroadcastsAndPreloadsLatestTenMessages(t *testing.T) {
 
 func TestServerChatBroadcastsGloballyAndIsStoredInHistory(t *testing.T) {
 	manager := New(testAreas(t), nil, nil, nil)
-	defer manager.Close()
-	first := manager.Join(Player{
+	defer closeTestWorld(t, manager)
+	first := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1,
 	})
-	second := manager.Join(Player{
+	second := joinTestPlayer(t, manager, Player{
 		ID: 2, Name: "Rowan", AreaID: "cavern", X: 1, Y: 1,
 	})
 	receiveSnapshot(t, first.Updates)
@@ -654,7 +654,7 @@ func TestServerChatBroadcastsGloballyAndIsStoredInHistory(t *testing.T) {
 		}
 	}
 
-	third := manager.Join(Player{
+	third := joinTestPlayer(t, manager, Player{
 		ID: 3, Name: "Mira", AreaID: "meadow", X: 1, Y: 1,
 	})
 	receiveSnapshot(t, third.Updates)

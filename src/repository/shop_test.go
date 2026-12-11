@@ -49,7 +49,9 @@ func TestShopBuyAndSellUpdatesInventoryAndGoldAtomically(t *testing.T) {
 		t.Fatalf("unexpected stacked purchase: %#v", stacked)
 	}
 	characters := NewCharacterRepository(database.ORM())
-	if err := characters.UpdateProgress(ctx, character.ID, 2, 25, 1, 1, 0, 0); err != nil {
+	if err := characters.SaveCheckpoint(ctx, character.ID, domain.CharacterCheckpoint{
+		AreaID: "town", Level: 2, Experience: 25, SkillPoints: 1, Attack: 1,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err := characters.FindByFingerprint(ctx, "SHA256:shop")
@@ -57,7 +59,7 @@ func TestShopBuyAndSellUpdatesInventoryAndGoldAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reloaded.Gold != stacked.Gold {
-		t.Fatalf("progress save changed gold from %d to %d", stacked.Gold, reloaded.Gold)
+		t.Fatalf("checkpoint save changed gold from %d to %d", stacked.Gold, reloaded.Gold)
 	}
 	sold, err := shops.SellItem(
 		ctx, character.ID, stacked.Inventory.Items[0].Slot, "health_potion", 5,

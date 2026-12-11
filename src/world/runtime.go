@@ -62,7 +62,7 @@ func (s *runtimeState) run(events <-chan any, done <-chan struct{}) {
 func (s *runtimeState) handle(event any) {
 	switch request := event.(type) {
 	case joinRequest:
-		request.reply <- s.players.join(request.player, s.chat.history, s.snapshot)
+		request.reply <- s.players.join(request.player, request.save, s.chat.history, s.snapshot)
 	case moveRequest:
 		player := s.players.authenticated(request.id, request.token)
 		if player == nil {
@@ -81,9 +81,11 @@ func (s *runtimeState) handle(event any) {
 		)
 	case leaveRequest:
 		player := s.players.authenticated(request.id, request.token)
-		if s.players.leave(request.id, request.token) {
+		left := s.players.leave(request.id, request.token)
+		if left {
 			s.broadcastArea(player.AreaID)
 		}
+		request.reply <- left
 	case defeatEnemyRequest:
 		target := s.enemies.enemy(request.id)
 		if target == nil {
@@ -145,6 +147,7 @@ func (s *runtimeState) handle(event any) {
 			request.reply <- Player{}
 			return
 		}
+		player.record()
 		s.broadcastArea(player.AreaID)
 		request.reply <- player.Player
 	case chatRequest:
@@ -170,6 +173,7 @@ func (s *runtimeState) handle(event any) {
 		}
 		previousLevel := player.Level
 		grantExperience(&player.Player, request.amount)
+		player.record()
 		sendEvent(player, Event{
 			Kind: EventAdmin,
 			Message: fmt.Sprintf(
@@ -191,6 +195,7 @@ func (s *runtimeState) handle(event any) {
 			return
 		}
 		player.grantLevels(request.amount)
+		player.record()
 		sendEvent(player, Event{
 			Kind: EventAdmin,
 			Message: fmt.Sprintf(
@@ -215,6 +220,7 @@ func (s *runtimeState) handle(event any) {
 		previousAreaID := player.AreaID
 		player.AreaID = area.ID
 		player.X, player.Y = area.Spawn.X, area.Spawn.Y
+		player.record()
 		sendEvent(player, Event{
 			Kind:    EventAdmin,
 			Message: fmt.Sprintf("Teleported to %s", area.Name),
@@ -243,6 +249,7 @@ func (s *runtimeState) handle(event any) {
 		previousAreaID := player.AreaID
 		player.AreaID = destination.AreaID
 		player.X, player.Y = destination.X, destination.Y
+		player.record()
 		sendEvent(player, Event{
 			Kind:    EventAdmin,
 			Message: fmt.Sprintf("Teleported to %s", destination.Name),

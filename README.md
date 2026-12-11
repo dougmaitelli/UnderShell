@@ -241,6 +241,9 @@ Password authentication and SSH forwarding are disabled. The SHA-256
 fingerprint of a client's public key identifies its character; the server never
 receives or stores client private keys. A newer connection using the same
 character key disconnects the older session.
+Reconnecting resumes the latest position and progression even if a save is
+still in flight. A normal server shutdown waits for accepted saves and reports
+an error if it cannot persist them.
 
 ## Content system
 

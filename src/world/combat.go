@@ -59,6 +59,9 @@ func (combatSystem) attack(
 		player.grantExperience(target.Definition.Experience)
 		combatSystem{}.defeatEnemy(enemies, loot, target)
 	}
+	if len(result.DefeatedIDs) > 0 {
+		player.record()
+	}
 	if len(result.HitIDs) > 0 {
 		broadcast()
 	}

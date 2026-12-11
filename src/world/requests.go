@@ -7,6 +7,7 @@ import (
 
 type joinRequest struct {
 	player Player
+	save   *characterSave
 	reply  chan Session
 }
 
@@ -21,6 +22,7 @@ type moveRequest struct {
 type leaveRequest struct {
 	id    int64
 	token string
+	reply chan bool
 }
 
 type defeatEnemyRequest struct {

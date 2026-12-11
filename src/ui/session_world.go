@@ -10,10 +10,15 @@ import (
 type worldConnection struct {
 	session  world.Session
 	joined   bool
+	joinErr  error
 	snapshot world.Snapshot
 }
 
 func (m *gameModel) updateWorldJoined(msg worldJoinedMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		m.connection.joinErr = msg.err
+		return m, tea.Quit
+	}
 	m.connection.session = msg.session
 	m.connection.joined = true
 	m.phase = phasePlaying
@@ -78,15 +83,6 @@ func (m *gameModel) updateWorldSnapshot(msg worldSnapshotMsg) (tea.Model, tea.Cm
 		if player.ID != m.character.ID {
 			continue
 		}
-		locationChanged := m.character.AreaID != player.AreaID ||
-			m.character.X != player.X ||
-			m.character.Y != player.Y
-		progressChanged := m.character.Level != player.Level ||
-			m.character.Experience != player.Experience ||
-			m.character.SkillPoints != player.SkillPoints ||
-			m.character.Attack != player.Attack ||
-			m.character.Defense != player.Defense ||
-			m.character.Vitality != player.Vitality
 		m.character.AreaID = player.AreaID
 		m.character.X, m.character.Y = player.X, player.Y
 		m.character.Role = player.Role
@@ -96,12 +92,6 @@ func (m *gameModel) updateWorldSnapshot(msg worldSnapshotMsg) (tea.Model, tea.Cm
 		m.character.Attack = player.Attack
 		m.character.Defense = player.Defense
 		m.character.Vitality = player.Vitality
-		if locationChanged {
-			commands = append(commands, m.savePosition())
-		}
-		if progressChanged {
-			commands = append(commands, m.saveProgress())
-		}
 		break
 	}
 	if m.mode == inputModeShop {

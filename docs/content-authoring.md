@@ -231,6 +231,13 @@ accent colors and can be `stone`, `verdant`, `redwood`, `marsh`, `coastal`,
 `frost`, `ember`, `sunlit`, `crystal`, `astral`, `village`, or `iron`. An
 omitted or unknown palette uses `stone`.
 
+Each area can be up to 1,024 tiles wide and 1,024 tiles high. Across the
+world, explicit and generated layouts together may cover 4,194,304 tiles.
+Enemy spawn rectangles must fit entirely inside their area and include a
+walkable tile not occupied by an NPC. Their combined area cannot exceed
+1,048,576 tiles (overlaps count for each region), and their `max_enemies`
+values must be positive and sum to at most 4,096 across the world.
+
 In generated layouts, a waypoint placed one tile inside a map boundary is
 automatically extended through that boundary and carves a walkable opening in
 the border. Interior waypoints remain regular portal regions. Explicit layouts

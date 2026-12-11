@@ -1,8 +1,10 @@
 package world
 
 import (
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"sshrpg/src/enemy"
@@ -107,6 +109,94 @@ func TestEnemySpawnValidation(t *testing.T) {
 		}},
 	}}, References{Enemies: enemies}); err == nil {
 		t.Fatal("expected unknown enemy reference to fail")
+	}
+}
+
+func TestWorldSizeBudgets(t *testing.T) {
+	full := AreaDefinition{Width: maxAreaSide, Height: maxAreaSide}
+	areas := make([]AreaDefinition, maxWorldCells/(maxAreaSide*maxAreaSide))
+	for i := range areas {
+		areas[i] = full
+	}
+	areas[0].EnemySpawns = []EnemySpawnDefinition{{
+		Width: maxAreaSide, Height: maxAreaSide, MaxEnemies: maxWorldEnemies,
+	}}
+	if err := validateWorldSize(areas); err != nil {
+		t.Fatalf("rejected content at the published limits: %v", err)
+	}
+	if err := validateWorldSize(append(areas, AreaDefinition{Layout: []string{"."}})); err == nil || !strings.Contains(err.Error(), "map cells") {
+		t.Fatalf("one extra explicit map tile: %v", err)
+	}
+	extra := EnemySpawnDefinition{Width: 1, Height: 1, MaxEnemies: 1}
+	areas[0].EnemySpawns[0].MaxEnemies--
+	areas[0].EnemySpawns = append(areas[0].EnemySpawns, extra)
+	if err := validateWorldSize(areas); err == nil || !strings.Contains(err.Error(), "spawn cells") {
+		t.Fatalf("one extra overlapping spawn tile: %v", err)
+	}
+	areas[1].EnemySpawns = []EnemySpawnDefinition{extra}
+	areas[0].EnemySpawns[0].Width--
+	if err := validateWorldSize(areas); err == nil || !strings.Contains(err.Error(), "population") {
+		t.Fatalf("one extra enemy across areas: %v", err)
+	}
+}
+
+func TestMapRejectsUnboundedDimensions(t *testing.T) {
+	for _, d := range []AreaDefinition{
+		{Width: math.MaxInt, Height: math.MaxInt},
+		{Width: 4, Height: maxAreaSide + 1},
+		{Layout: []string{strings.Repeat("≈", maxAreaSide+1)}},
+	} {
+		d.ID, d.Name = "test", "Test"
+		if _, err := NewAreas([]AreaDefinition{d}); err == nil || !strings.Contains(err.Error(), "width and height") {
+			t.Fatalf("oversized layout: %v", err)
+		}
+	}
+	for _, region := range []EnemySpawnDefinition{
+		{X: -1, Width: 2, Height: 1}, {Y: -1, Width: 1, Height: 2},
+		{X: 2, Width: 2, Height: 1}, {Y: 2, Width: 1, Height: 2},
+		{X: math.MaxInt, Width: 2, Height: 1}, {Y: 1, Width: 1, Height: math.MaxInt},
+		{Width: 0, Height: 1},
+	} {
+		d := AreaDefinition{ID: "test", Name: "Test", Width: 3, Height: 3, EnemySpawns: []EnemySpawnDefinition{region}}
+		if _, err := NewAreas([]AreaDefinition{d}); err == nil || !strings.Contains(err.Error(), "rectangle") {
+			t.Fatalf("out-of-bounds spawn %+v: %v", region, err)
+		}
+	}
+}
+
+func TestSpawnUsesOnlyLegalTiles(t *testing.T) {
+	items, err := item.NewItems([]item.Definition{{ID: "ore", Name: "Ore", Type: item.TypeMaterial, MaxStack: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enemies, err := enemy.NewEnemies([]enemy.Definition{{ID: "bat", Name: "Bat", Visual: []string{"b"}, Health: 1, Experience: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := References{Items: items, Enemies: enemies}
+	d := AreaDefinition{
+		ID: "field", Name: "Field", Layout: []string{".≈.."},
+		NPCs: []npc.Config{{ID: "mira", Name: "Mira", Type: npc.TypeShop, X: 2,
+			Stock: []npc.ShopItemConfig{{ItemID: "ore", BuyPrice: 1}}}},
+		EnemySpawns: []EnemySpawnDefinition{{EnemyID: "bat", X: 1, Width: 3, Height: 1, MaxEnemies: 2, RespawnSeconds: 1}},
+	}
+	areas, err := NewAreas([]AreaDefinition{d}, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := newEnemySystem(areas)
+	system.populate()
+	if len(system.live) != 2 {
+		t.Fatalf("spawned %d enemies, want 2 sharing the only legal tile", len(system.live))
+	}
+	for _, e := range system.live {
+		if e.X != 3 || e.Y != 0 {
+			t.Fatalf("enemy on illegal tile (%d,%d)", e.X, e.Y)
+		}
+	}
+	d.EnemySpawns[0].Width--
+	if _, err := NewAreas([]AreaDefinition{d}, refs); err == nil || !strings.Contains(err.Error(), "walkable tile") {
+		t.Fatalf("region covering only blocked terrain and an NPC: %v", err)
 	}
 }
 

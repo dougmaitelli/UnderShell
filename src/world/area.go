@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"sshrpg/src/content"
 	"sshrpg/src/enemy"
@@ -72,6 +73,7 @@ type EnemySpawn struct {
 	Height         int
 	MaxEnemies     int
 	RespawnSeconds int
+	points         []Point // legal tiles after terrain, objects and NPCs are resolved
 }
 
 type TileRect struct {
@@ -125,12 +127,60 @@ func LoadAreas(
 	return NewAreas(definitions, references...)
 }
 
+const (
+	maxAreaSide     = 1024
+	maxWorldCells   = 4 * 1024 * 1024
+	maxSpawnCells   = 1024 * 1024
+	maxWorldEnemies = 4096
+)
+
+// Subtract dimensions rather than adding endpoints: JSON integers can be
+// large enough that x+w or y+h wraps even on a tiny map.
+func rectangleFits(x, y, w, h, width, height int) bool {
+	return x >= 0 && y >= 0 && w > 0 && h > 0 && x <= width-w && y <= height-h
+}
+
+// Preflight the complete content set before expanding a grid or a spawn list.
+func validateWorldSize(definitions []AreaDefinition) error {
+	cells, spawnCells, population := 0, 0, 0
+	for _, d := range definitions {
+		w, h := d.Width, d.Height
+		if len(d.Layout) != 0 {
+			w, h = utf8.RuneCountInString(d.Layout[0]), len(d.Layout)
+		}
+		if w < 1 || h < 1 || w > maxAreaSide || h > maxAreaSide {
+			return fmt.Errorf("area %q: layout width and height must be between 1 and %d tiles", d.ID, maxAreaSide)
+		}
+		cells += w * h
+		if cells > maxWorldCells {
+			return fmt.Errorf("area %q: world exceeds %d map cells", d.ID, maxWorldCells)
+		}
+		for i, s := range d.EnemySpawns {
+			if !rectangleFits(s.X, s.Y, s.Width, s.Height, w, h) {
+				return fmt.Errorf("area %q enemy spawn %d: rectangle must have positive dimensions and fit inside layout", d.ID, i)
+			}
+			spawnCells += s.Width * s.Height
+			if spawnCells > maxSpawnCells {
+				return fmt.Errorf("area %q enemy spawn %d: world exceeds %d enemy spawn cells", d.ID, i, maxSpawnCells)
+			}
+			if s.MaxEnemies < 1 || s.MaxEnemies > maxWorldEnemies-population {
+				return fmt.Errorf("area %q enemy spawn %d: max_enemies must be positive and total world population cannot exceed %d", d.ID, i, maxWorldEnemies)
+			}
+			population += s.MaxEnemies
+		}
+	}
+	return nil
+}
+
 func NewAreas(
 	definitions []AreaDefinition,
 	references ...References,
 ) (*Areas, error) {
 	if len(definitions) == 0 {
 		return nil, errors.New("at least one area is required")
+	}
+	if err := validateWorldSize(definitions); err != nil {
+		return nil, err
 	}
 	var refs References
 	if len(references) > 0 {
@@ -298,12 +348,9 @@ func buildArea(
 		definition.Layout = layout
 	}
 
-	width := len([]rune(definition.Layout[0]))
-	if width == 0 {
-		return nil, errors.New("layout rows cannot be empty")
-	}
+	width := utf8.RuneCountInString(definition.Layout[0])
 	for rowIndex, row := range definition.Layout {
-		if len([]rune(row)) != width {
+		if utf8.RuneCountInString(row) != width {
 			return nil, fmt.Errorf("layout row %d has a different width", rowIndex)
 		}
 		for _, tile := range row {
@@ -347,8 +394,8 @@ func buildArea(
 		if waypoint.Height == 0 {
 			waypoint.Height = 1
 		}
-		if waypoint.Width < 1 || waypoint.Height < 1 {
-			return nil, fmt.Errorf("waypoint at (%d,%d) must have positive dimensions", waypoint.X, waypoint.Y)
+		if !rectangleFits(waypoint.X, waypoint.Y, waypoint.Width, waypoint.Height, area.Width, area.Height) {
+			return nil, fmt.Errorf("waypoint at (%d,%d) must fit inside the layout", waypoint.X, waypoint.Y)
 		}
 		resolvedWaypoint := Waypoint{
 			X: waypoint.X, Y: waypoint.Y,
@@ -368,6 +415,16 @@ func buildArea(
 				area.waypoints[point] = &resolvedWaypoint
 			}
 		}
+	}
+	occupied, err := validateNPCPlacements(area)
+	if err != nil {
+		return nil, err
+	}
+	// Decode a row only the first time a region touches it. Coordinates count
+	// tiles, not UTF-8 bytes, even when several regions overlap.
+	var rows [][]rune
+	if len(definition.EnemySpawns) != 0 {
+		rows = make([][]rune, area.Height)
 	}
 	for index, source := range definition.EnemySpawns {
 		enemyID := strings.TrimSpace(source.EnemyID)
@@ -391,30 +448,25 @@ func buildArea(
 			MaxEnemies:     source.MaxEnemies,
 			RespawnSeconds: source.RespawnSeconds,
 		}
-		if spawn.Width < 1 || spawn.Height < 1 {
-			return nil, fmt.Errorf("enemy spawn %d must have positive dimensions", index)
-		}
-		if spawn.MaxEnemies < 1 {
-			return nil, fmt.Errorf("enemy spawn %d max_enemies must be at least 1", index)
-		}
 		if spawn.RespawnSeconds < 1 {
 			return nil, fmt.Errorf("enemy spawn %d respawn_seconds must be at least 1", index)
 		}
-		hasWalkableTile := false
+		spawn.points = make([]Point, 0, spawn.Width*spawn.Height)
 		for y := spawn.Y; y < spawn.Y+spawn.Height; y++ {
+			if rows[y] == nil {
+				rows[y] = []rune(area.Layout[y])
+			}
 			for x := spawn.X; x < spawn.X+spawn.Width; x++ {
-				if area.Walkable(Point{X: x, Y: y}) {
-					hasWalkableTile = true
+				p := Point{X: x, Y: y}
+				if !tileBlocksMovement(rows[y][x]) && !occupied[p] {
+					spawn.points = append(spawn.points, p)
 				}
 			}
 		}
-		if !hasWalkableTile {
-			return nil, fmt.Errorf("enemy spawn %d must contain a walkable tile", index)
+		if len(spawn.points) == 0 {
+			return nil, fmt.Errorf("enemy spawn %d must contain a walkable tile free of NPCs", index)
 		}
 		area.EnemySpawns[index] = spawn
-	}
-	if err := validateNPCPlacements(area); err != nil {
-		return nil, err
 	}
 	return area, nil
 }
@@ -443,10 +495,7 @@ func expandLayout(definition AreaDefinition) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("feature %d tile: %w", index, err)
 		}
-		if feature.Width < 1 || feature.Height < 1 ||
-			feature.X < 0 || feature.Y < 0 ||
-			feature.X+feature.Width > definition.Width ||
-			feature.Y+feature.Height > definition.Height {
+		if !rectangleFits(feature.X, feature.Y, feature.Width, feature.Height, definition.Width, definition.Height) {
 			return nil, fmt.Errorf("feature %d is outside the generated layout", index)
 		}
 		for y := feature.Y; y < feature.Y+feature.Height; y++ {
@@ -460,10 +509,7 @@ func expandLayout(definition AreaDefinition) ([]string, error) {
 			waypoint, definition.Width, definition.Height,
 		)
 		width, height := waypoint.Width, waypoint.Height
-		if width < 1 || height < 1 ||
-			waypoint.X < 0 || waypoint.Y < 0 ||
-			waypoint.X+width > definition.Width ||
-			waypoint.Y+height > definition.Height {
+		if !rectangleFits(waypoint.X, waypoint.Y, width, height, definition.Width, definition.Height) {
 			return nil, fmt.Errorf(
 				"waypoint at (%d,%d) is outside the generated layout",
 				waypoint.X, waypoint.Y,

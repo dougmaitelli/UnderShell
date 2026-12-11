@@ -134,9 +134,7 @@ func stampMapObjects(
 				index, placement.ObjectID,
 			)
 		}
-		if placement.X < 0 || placement.Y < 0 ||
-			placement.X+object.Width > width ||
-			placement.Y+object.Height > len(grid) {
+		if !rectangleFits(placement.X, placement.Y, object.Width, object.Height, width, len(grid)) {
 			return nil, fmt.Errorf(
 				"map object placement %d (%q) is outside the layout",
 				index, object.ID,

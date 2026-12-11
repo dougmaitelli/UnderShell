@@ -74,12 +74,8 @@ func (s *enemySystem) populate() {
 func (s *enemySystem) enemy(id uint64) *Enemy { return s.live[id] }
 
 func (s *enemySystem) spawn(area *Area, spawnIndex int, id uint64) {
-	spawn := area.EnemySpawns[spawnIndex]
-	if spawn.Enemy == nil {
-		return
-	}
-	points := walkableSpawnPoints(area, spawn)
-	point := points[mathrand.IntN(len(points))]
+	spawn := &area.EnemySpawns[spawnIndex]
+	point := spawn.points[mathrand.IntN(len(spawn.points))]
 	s.live[id] = &Enemy{
 		ID: id, Definition: spawn.Enemy, Health: spawn.Enemy.Health,
 		AreaID: area.ID, X: point.X, Y: point.Y, spawnIndex: spawnIndex,
@@ -247,17 +243,4 @@ func chaseFallbackDirection(fromX, fromY, toX, toY int) Point {
 		return Point{Y: sign(dy)}
 	}
 	return Point{X: sign(dx)}
-}
-
-func walkableSpawnPoints(area *Area, spawn EnemySpawn) []Point {
-	points := make([]Point, 0, spawn.Width*spawn.Height)
-	for y := spawn.Y; y < spawn.Y+spawn.Height; y++ {
-		for x := spawn.X; x < spawn.X+spawn.Width; x++ {
-			point := Point{X: x, Y: y}
-			if area.Walkable(point) {
-				points = append(points, point)
-			}
-		}
-	}
-	return points
 }

@@ -128,18 +128,21 @@ func (r *Runner) Run(session ssh.Session, identity Identity) {
 	)
 	model.admin = r.admin
 	model.quests.setProgress(quests)
+	initial := boundedWindowSize(pty.Window.Width, pty.Window.Height)
 	program := tea.NewProgram(
 		model,
 		tea.WithContext(session.Context()),
 		tea.WithInput(session),
 		tea.WithOutput(session),
+		tea.WithWindowSize(initial.Width, initial.Height),
+		tea.WithFilter(filterWindowSize),
 		tea.WithEnvironment(append(session.Environ(), "TERM="+pty.Term)),
 		tea.WithColorProfile(colorprofile.TrueColor),
 		tea.WithFPS(terminalRenderFPS),
 		tea.WithoutSignalHandler(),
 	)
 
-	go forwardWindowSizes(program, resize, pty.Window)
+	go forwardWindowSizes(program, resize)
 	finalModel, runErr := program.Run()
 	if final, ok := finalModel.(*gameModel); ok {
 		final.leaveWorld()
@@ -163,8 +166,24 @@ func sessionRemoteIP(address net.Addr) string {
 	return address.String()
 }
 
-func forwardWindowSizes(program *tea.Program, resize <-chan ssh.Window, initial ssh.Window) {
-	program.Send(tea.WindowSizeMsg{Width: initial.Width, Height: initial.Height})
+// Bubble Tea resizes its renderer before calling the model's Update. Apply
+// the same budget at startup and in its message filter, including for size
+// reports decoded from terminal input rather than the SSH resize channel.
+func boundedWindowSize(width, height int) tea.WindowSizeMsg {
+	const maxColumns, maxRows, maxCells = 320, 120, 24_000
+	width = min(max(width, 1), maxColumns)
+	height = min(max(height, 1), maxRows, maxCells/width)
+	return tea.WindowSizeMsg{Width: width, Height: height}
+}
+
+func filterWindowSize(_ tea.Model, msg tea.Msg) tea.Msg {
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		return boundedWindowSize(size.Width, size.Height)
+	}
+	return msg
+}
+
+func forwardWindowSizes(program *tea.Program, resize <-chan ssh.Window) {
 	for window := range resize {
 		program.Send(tea.WindowSizeMsg{Width: window.Width, Height: window.Height})
 	}

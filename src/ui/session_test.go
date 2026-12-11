@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,34 @@ import (
 	"sshrpg/src/repository"
 	"sshrpg/src/world"
 )
+
+func TestTerminalWindowBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		width, height       int
+		wantWidth, wantRows int
+	}{
+		{"normal", 80, 24, 80, 24},
+		{"small", 40, 10, 40, 10},
+		{"nonpositive", 0, -1, 1, 1},
+		{"wide", math.MaxInt, 24, 320, 24},
+		{"tall", 80, math.MaxInt, 80, 120},
+		{"exact budget", 240, 100, 240, 100},
+		{"over budget", 240, 101, 240, 100},
+		{"both axes oversized", math.MaxInt, math.MaxInt, 320, 75},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := tea.WindowSizeMsg{Width: tc.wantWidth, Height: tc.wantRows}
+			if got := boundedWindowSize(tc.width, tc.height); got != want {
+				t.Errorf("initial window = %v, want %v", got, want)
+			}
+			msg := tea.WindowSizeMsg{Width: tc.width, Height: tc.height}
+			if got := filterWindowSize(nil, msg); got != want {
+				t.Errorf("resize = %v, want %v", got, want)
+			}
+		})
+	}
+}
 
 type failingCharacterRepository struct {
 	err           error

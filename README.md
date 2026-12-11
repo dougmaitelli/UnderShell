@@ -40,6 +40,8 @@ ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes undershell.sh
 
 Use WASD or the arrow keys to move, and press F1 in the game to see the complete
 controls. A terminal at least 46 columns wide and 14 rows tall is recommended.
+Larger terminals can still connect: the game renders at most 320 columns,
+120 rows, and 24,000 cells, reducing the row count when needed.
 
 ## Requirements
 

@@ -250,6 +250,13 @@ On upgrade, if two existing character names match under Unicode case folding
 Back up the database, rename one of the reported characters by ID while the
 server is stopped, then restart. Keep both characters' IDs and SSH keys intact.
 
+The economic-constraints upgrade rejects invalid saved values: level must be
+at least 1; experience, skill points, attack, defense, vitality, and gold must
+be nonnegative; item stacks must contain at least one unit. If startup reports
+a violation, stop the server, back up the database, correct the reported
+progress row or inventory slot, and restart. The migration does not clamp
+stats or discard items.
+
 The default runtime directory also contains `ssh_host_ed25519`, the SSH server
 identity presented to clients. Back up the database and host key. Replacing the
 host key causes returning clients to receive a host-identity warning.

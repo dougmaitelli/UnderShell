@@ -5,12 +5,10 @@ import (
 	"fmt"
 
 	"github.com/uptrace/bun"
-
-	"sshrpg/src/persistence/entity"
 )
 
-// Freeze the original character table: later migrations add columns both to
-// existing installations and to databases created by this migration today.
+// These definitions describe the historical baseline, not today's entities.
+// Schema changes belong in later migrations so existing saves receive them too.
 type initialCharacter struct {
 	bun.BaseModel `bun:"table:characters,alias:character"`
 
@@ -25,16 +23,74 @@ type initialCharacter struct {
 	LastSeenAt     string `bun:"last_seen_at,notnull"`
 }
 
+type initialLocation struct {
+	bun.BaseModel `bun:"table:character_locations"`
+
+	CharacterID int64  `bun:"character_id,pk"`
+	AreaID      string `bun:"area_id,notnull"`
+	X           int    `bun:"x,notnull"`
+	Y           int    `bun:"y,notnull"`
+	UpdatedAt   string `bun:"updated_at,notnull"`
+}
+
+type initialProgress struct {
+	bun.BaseModel `bun:"table:character_progress"`
+
+	CharacterID int64 `bun:"character_id,pk"`
+	Level       int   `bun:"level,notnull"`
+	Experience  int64 `bun:"experience,notnull"`
+	SkillPoints int   `bun:"skill_points,notnull"`
+	Attack      int   `bun:"attack,notnull,default:0"`
+	Defense     int   `bun:"defense,notnull,default:0"`
+	Vitality    int   `bun:"vitality,notnull,default:0"`
+	Gold        int   `bun:"gold,notnull,default:100"`
+}
+
+type initialInventory struct {
+	bun.BaseModel `bun:"table:inventories"`
+
+	CharacterID int64  `bun:"character_id,pk"`
+	CreatedAt   string `bun:"created_at,notnull"`
+}
+
+type initialItem struct {
+	bun.BaseModel `bun:"table:inventory_items"`
+
+	CharacterID int64  `bun:"character_id,pk"`
+	Slot        int    `bun:"slot,pk"`
+	ItemKey     string `bun:"item_key,notnull"`
+	Quantity    int    `bun:"quantity,notnull"`
+}
+
+type initialEquipment struct {
+	bun.BaseModel `bun:"table:character_equipment"`
+
+	CharacterID   int64  `bun:"character_id,pk,unique:character_equipment_inventory"`
+	EquipmentSlot string `bun:"equipment_slot,pk"`
+	InventorySlot int    `bun:"inventory_slot,notnull,unique:character_equipment_inventory"`
+}
+
+type initialQuest struct {
+	bun.BaseModel `bun:"table:character_quests"`
+
+	CharacterID int64  `bun:"character_id,pk"`
+	QuestID     string `bun:"quest_id,pk"`
+	GiverID     string `bun:"giver_id,notnull"`
+	Status      string `bun:"status,notnull"`
+	AcceptedAt  string `bun:"accepted_at,notnull"`
+	CompletedAt string `bun:"completed_at,nullzero"`
+}
+
 func init() {
 	Migrations.MustRegister(
 		func(ctx context.Context, db *bun.DB) error {
 			models := []any{
 				(*initialCharacter)(nil),
-				(*entity.CharacterLocation)(nil),
-				(*entity.CharacterProgress)(nil),
-				(*entity.Inventory)(nil),
-				(*entity.InventoryItem)(nil),
-				(*entity.CharacterQuest)(nil),
+				(*initialLocation)(nil),
+				(*initialProgress)(nil),
+				(*initialInventory)(nil),
+				(*initialItem)(nil),
+				(*initialQuest)(nil),
 			}
 			for _, model := range models {
 				if _, err := db.NewCreateTable().
@@ -45,7 +101,7 @@ func init() {
 				}
 			}
 			if _, err := db.NewCreateTable().
-				Model((*entity.CharacterEquipment)(nil)).
+				Model((*initialEquipment)(nil)).
 				IfNotExists().
 				ForeignKey(
 					"(character_id, inventory_slot) REFERENCES inventory_items (character_id, slot) ON DELETE CASCADE",

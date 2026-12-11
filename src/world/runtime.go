@@ -18,6 +18,7 @@ type runtimeState struct {
 	combat  combatSystem
 
 	pendingAreas map[string]bool
+	claims       int // Removed drops whose storage callback has not settled.
 }
 
 func newRuntimeState(manager *Manager) *runtimeState {
@@ -36,7 +37,7 @@ func newRuntimeState(manager *Manager) *runtimeState {
 	return state
 }
 
-func (s *runtimeState) run(events <-chan any, done <-chan struct{}) {
+func (s *runtimeState) run(events <-chan any, finished <-chan pickupCompletion, done <-chan struct{}) {
 	enemyTicker := time.NewTicker(enemyTickInterval)
 	defer enemyTicker.Stop()
 	broadcastTicker := time.NewTicker(enemyBroadcastInterval)
@@ -45,6 +46,8 @@ func (s *runtimeState) run(events <-chan any, done <-chan struct{}) {
 		select {
 		case event := <-events:
 			s.handle(event)
+		case pickup := <-finished:
+			s.finishPickup(pickup)
 		case now := <-enemyTicker.C:
 			for areaID := range s.enemies.tick(&s.players, now) {
 				s.pendingAreas[areaID] = true
@@ -55,8 +58,20 @@ func (s *runtimeState) run(events <-chan any, done <-chan struct{}) {
 			}
 		case <-done:
 			s.players.closeAll()
+			for s.claims > 0 {
+				s.finishPickup(<-finished)
+			}
 			return
 		}
+	}
+}
+
+func (s *runtimeState) finishPickup(pickup pickupCompletion) {
+	s.claims--
+	if drop := pickup.restore; drop != nil {
+		s.loot.live[drop.ID] = drop
+		s.broadcastArea(drop.AreaID)
+		close(pickup.done)
 	}
 }
 
@@ -110,18 +125,12 @@ func (s *runtimeState) handle(event any) {
 		)
 	case pickupRequest:
 		player := s.players.authenticated(request.id, request.token)
-		request.reply <- s.loot.pickup(
-			player, func() {
-				if player != nil {
-					s.broadcastArea(player.AreaID)
-				}
-			},
-		)
-	case restorePickupRequest:
-		request.reply <- s.loot.restore(
-			s.players.authenticated(request.id, request.token),
-			request.item, func() { s.broadcastArea(request.item.AreaID) },
-		)
+		drop := s.loot.take(player)
+		if drop != nil {
+			s.claims++
+			s.broadcastArea(drop.AreaID)
+		}
+		request.reply <- drop
 	case useConsumableRequest:
 		player := s.players.authenticated(request.id, request.token)
 		if player == nil {

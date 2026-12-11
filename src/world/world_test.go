@@ -501,7 +501,8 @@ func TestMultipleEnemySpawnRegionsPopulateIndependently(t *testing.T) {
 	}
 }
 
-func TestAttackDamagesAndDefeatsNearbyEnemy(t *testing.T) {
+func newSlimeWorld(t *testing.T) *Manager {
+	t.Helper()
 	items, err := item.NewItems([]item.Definition{{
 		ID: "slime_gel", Name: "Slime Gel",
 		Type: item.TypeMaterial, MaxStack: 10,
@@ -519,7 +520,7 @@ func TestAttackDamagesAndDefeatsNearbyEnemy(t *testing.T) {
 	}
 	areas, err := NewAreas([]AreaDefinition{{
 		ID: "meadow", Name: "Meadow",
-		Layout: []string{"#####", "#...#", "#####"},
+		Layout: []string{"########", "#......#", "########"},
 		Spawn:  Point{X: 1, Y: 1},
 		EnemySpawns: []EnemySpawnDefinition{{
 			EnemyID: "slime", X: 2, Y: 1, Width: 1, Height: 1,
@@ -530,7 +531,12 @@ func TestAttackDamagesAndDefeatsNearbyEnemy(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(areas, items, enemies, nil)
-	defer closeTestWorld(t, manager)
+	t.Cleanup(func() { closeTestWorld(t, manager) })
+	return manager
+}
+
+func TestAttackDamagesAndDefeatsNearbyEnemy(t *testing.T) {
+	manager := newSlimeWorld(t)
 	session := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1, Attack: 1,
 	})
@@ -580,30 +586,6 @@ func TestAttackDamagesAndDefeatsNearbyEnemy(t *testing.T) {
 	if pointEvent.Kind != EventProgression ||
 		pointEvent.Message != "Gained 1 skill point" {
 		t.Fatalf("skill-point event = %#v", pointEvent)
-	}
-	dropID := snapshot.Drops[0].ID
-	if result := manager.Pickup(1, "wrong token"); result.Found {
-		t.Fatalf("unauthenticated pickup succeeded: %#v", result)
-	}
-	pickedUp := manager.Pickup(1, session.Token)
-	canonicalItem, _ := items.Item("slime_gel")
-	if !pickedUp.Found || pickedUp.Item.ID != dropID ||
-		pickedUp.Item.Item != canonicalItem {
-		t.Fatalf("pickup = %#v", pickedUp)
-	}
-	snapshot = receiveSnapshot(t, session.Updates)
-	if len(snapshot.Drops) != 0 {
-		t.Fatalf("picked-up drop remains in snapshot: %#v", snapshot.Drops)
-	}
-	if manager.RestorePickup(1, "wrong token", pickedUp.Item) {
-		t.Fatal("unauthenticated pickup restore succeeded")
-	}
-	if !manager.RestorePickup(1, session.Token, pickedUp.Item) {
-		t.Fatal("authenticated pickup restore failed")
-	}
-	snapshot = receiveSnapshot(t, session.Updates)
-	if len(snapshot.Drops) != 1 || snapshot.Drops[0].ID != dropID {
-		t.Fatalf("restored drop missing from snapshot: %#v", snapshot.Drops)
 	}
 }
 

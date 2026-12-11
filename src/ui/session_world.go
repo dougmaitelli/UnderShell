@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"context"
+	"sync"
+
 	tea "charm.land/bubbletea/v2"
 
 	"sshrpg/src/npc"
@@ -9,9 +12,31 @@ import (
 
 type worldConnection struct {
 	session  world.Session
-	joined   bool
 	joinErr  error
 	snapshot world.Snapshot
+
+	// joinMu orders admission and teardown, independently of Tea message delivery.
+	joinMu      sync.Mutex
+	joinedID    int64
+	joinedToken string
+}
+
+func (c *worldConnection) admit(
+	parent context.Context, player world.Player,
+	admit func(context.Context, world.Player) (world.Session, error),
+) worldJoinedMsg {
+	c.joinMu.Lock()
+	defer c.joinMu.Unlock()
+	if err := parent.Err(); err != nil {
+		return worldJoinedMsg{err: err}
+	}
+	ctx, cancel := context.WithTimeout(parent, databaseOperationTimeout)
+	defer cancel()
+	session, err := admit(ctx, player)
+	if err == nil {
+		c.joinedID, c.joinedToken = player.ID, session.Token
+	}
+	return worldJoinedMsg{session: session, err: err}
 }
 
 func (m *gameModel) updateWorldJoined(msg worldJoinedMsg) (tea.Model, tea.Cmd) {
@@ -20,7 +45,6 @@ func (m *gameModel) updateWorldJoined(msg worldJoinedMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	m.connection.session = msg.session
-	m.connection.joined = true
 	m.phase = phasePlaying
 	return m, tea.Batch(
 		waitForSnapshot(msg.session.Updates),

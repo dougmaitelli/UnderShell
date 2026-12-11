@@ -22,6 +22,7 @@ type Manager struct {
 	enemies   *enemy.Enemies
 	quests    *quest.Quests
 	events    chan any
+	finished  chan pickupCompletion
 	done      chan struct{}
 	closeOnce sync.Once
 	runtime   sync.WaitGroup
@@ -47,6 +48,7 @@ func NewPersistent(
 	m := &Manager{
 		areas: areas, items: items, enemies: enemies, quests: quests,
 		events: make(chan any), done: make(chan struct{}),
+		finished: make(chan pickupCompletion),
 	}
 	if store != nil {
 		m.saves = newCheckpointQueue(store)
@@ -149,20 +151,41 @@ func (m *Manager) Attack(id int64, token string) AttackResult {
 	return result
 }
 
-func (m *Manager) Pickup(id int64, token string) PickupResult {
-	result, _ := request(m, func(reply chan PickupResult) any {
-		return pickupRequest{id: id, token: token, reply: reply}
-	})
-	return result
-}
-
-// RestorePickup returns a claimed item to the world when inventory persistence
-// fails, preventing a transient database error from destroying loot.
-func (m *Manager) RestorePickup(id int64, token string, item GroundItem) bool {
-	result, _ := request(m, func(reply chan bool) any {
-		return restorePickupRequest{id: id, token: token, item: item, reply: reply}
-	})
-	return result
+// Pickup exclusively claims a nearby drop and calls store outside the world
+// actor. Store must return nil only after committing the item, and an error
+// only if it did not commit. Close waits for accepted pickups, so store must
+// finish without waiting for Close. A miss does not call store.
+func (m *Manager) Pickup(id int64, token string, store func(PickupItem) error) error {
+	select {
+	case <-m.done:
+		return ErrWorldClosed
+	default:
+	}
+	reply := make(chan *GroundItem, 1)
+	select {
+	case m.events <- pickupRequest{id: id, token: token, reply: reply}:
+		// Once accepted, settle the claim even if shutdown starts.
+	case <-m.done:
+		return ErrWorldClosed
+	}
+	drop := <-reply
+	if drop == nil {
+		return nil
+	}
+	stored := false
+	defer func() {
+		if stored {
+			m.finished <- pickupCompletion{}
+			return
+		}
+		// Restore the actor's original, never data supplied by store.
+		done := make(chan struct{})
+		m.finished <- pickupCompletion{restore: drop, done: done}
+		<-done
+	}()
+	err := store(PickupItem{ItemKey: drop.Item.ID, Name: drop.Item.Name, MaxStack: drop.Item.MaxStack})
+	stored = err == nil
+	return err
 }
 
 func (m *Manager) UseConsumable(
@@ -339,7 +362,7 @@ func (m *Manager) DefeatEnemy(id uint64) bool {
 }
 
 func (m *Manager) run() {
-	newRuntimeState(m).run(m.events, m.done)
+	newRuntimeState(m).run(m.events, m.finished, m.done)
 }
 
 func newToken() string {

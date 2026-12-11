@@ -93,8 +93,7 @@ type movementTickMsg struct{}
 type walkAnimationDoneMsg struct{ generation uint64 }
 type attackAnimationMsg struct{ frame int }
 type attackResultMsg struct{ result world.AttackResult }
-type pickupResultMsg struct{ result world.PickupResult }
-type itemStoredMsg struct {
+type pickupResultMsg struct {
 	inventory *domain.Inventory
 	itemName  string
 	err       error
@@ -223,17 +222,14 @@ func (m *gameModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.reuseLastView()
 		return m, nil
 	case pickupResultMsg:
-		if !msg.result.Found {
-			m.actions.finishPickup()
-			m.reuseLastView()
-			return m, nil
-		}
-		return m, m.storePickup(msg.result.Item)
-	case itemStoredMsg:
 		m.actions.finishPickup()
 		if msg.err != nil {
 			m.log.Error("store picked up item", "character_id", m.character.ID, "error", msg.err)
 			m.message = "Could not add that item to your inventory."
+			return m, nil
+		}
+		if msg.inventory == nil {
+			m.reuseLastView()
 			return m, nil
 		}
 		m.inventory = msg.inventory

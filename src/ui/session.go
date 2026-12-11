@@ -143,16 +143,14 @@ func (r *Runner) Run(session ssh.Session, identity Identity) {
 	)
 
 	go forwardWindowSizes(program, resize)
-	finalModel, runErr := program.Run()
-	if final, ok := finalModel.(*gameModel); ok {
-		final.leaveWorld()
-		if err := final.connection.joinErr; err != nil {
-			if errors.Is(err, admin.ErrAccountBanned) {
-				_, _ = io.WriteString(session, bannedAccountMessage+"\n")
-			} else {
-				r.log.Error("join world", "character_id", final.character.ID, "error", err)
-				_, _ = io.WriteString(session, "The game could not load your character. Please try again.\n")
-			}
+	_, runErr := program.Run()
+	model.leaveWorld()
+	if err := model.connection.joinErr; err != nil {
+		if errors.Is(err, admin.ErrAccountBanned) {
+			_, _ = io.WriteString(session, bannedAccountMessage+"\n")
+		} else {
+			r.log.Error("join world", "character_id", model.character.ID, "error", err)
+			_, _ = io.WriteString(session, "The game could not load your character. Please try again.\n")
 		}
 	}
 	if runErr != nil &&

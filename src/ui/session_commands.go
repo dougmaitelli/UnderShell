@@ -31,14 +31,13 @@ func (m *gameModel) createCharacter(name string) tea.Cmd {
 }
 
 func (m *gameModel) joinWorld() tea.Cmd {
+	player := world.Player{
+		ID: m.character.ID, Name: m.character.Name,
+		EquipmentStats: m.equipmentStats(m.inventory),
+	}
+	ctx, conn, admit := m.ctx, &m.connection, m.admin.Admit
 	return func() tea.Msg {
-		ctx, cancel := m.databaseContext()
-		defer cancel()
-		session, err := m.admin.Admit(ctx, world.Player{
-			ID: m.character.ID, Name: m.character.Name,
-			EquipmentStats: m.equipmentStats(m.inventory),
-		})
-		return worldJoinedMsg{session: session, err: err}
+		return conn.admit(ctx, player, admit)
 	}
 }
 
@@ -62,8 +61,18 @@ func (m *gameModel) attack() tea.Cmd {
 }
 
 func (m *gameModel) pickup() tea.Cmd {
+	id, token := m.character.ID, m.connection.session.Token
 	return func() tea.Msg {
-		return pickupResultMsg{result: m.world.Pickup(m.character.ID, m.connection.session.Token)}
+		var msg pickupResultMsg
+		msg.err = m.world.Pickup(id, token, func(item world.PickupItem) error {
+			ctx, cancel := m.databaseContext()
+			defer cancel()
+			var err error
+			msg.itemName = item.Name
+			msg.inventory, err = m.repositories.Inventories.AddItem(ctx, id, item.ItemKey, item.MaxStack)
+			return err
+		})
+		return msg
 	}
 }
 
@@ -113,30 +122,6 @@ func (m *gameModel) reloadInventory() tea.Cmd {
 	}
 }
 
-func (m *gameModel) storePickup(drop world.GroundItem) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := m.databaseContext()
-		defer cancel()
-		if drop.Item == nil {
-			return itemStoredMsg{
-				itemName: "",
-				err:      errors.New("unknown picked up item"),
-			}
-		}
-		inventory, err := m.repositories.Inventories.AddItem(
-			ctx, m.character.ID, drop.Item.ID, drop.Item.MaxStack,
-		)
-		if err != nil {
-			m.world.RestorePickup(
-				m.character.ID, m.connection.session.Token, drop,
-			)
-		}
-		return itemStoredMsg{
-			inventory: inventory, itemName: drop.Item.Name, err: err,
-		}
-	}
-}
-
 func waitForSnapshot(updates <-chan world.Snapshot) tea.Cmd {
 	return func() tea.Msg {
 		snapshot, ok := <-updates
@@ -166,11 +151,14 @@ func waitForChatMessage(messages <-chan world.ChatMessage) tea.Cmd {
 }
 
 func (m *gameModel) leaveWorld() {
-	if m.connection.joined {
-		if err := m.world.Leave(m.character.ID, m.connection.session.Token); err != nil {
-			m.log.Error("leave world", "character_id", m.character.ID, "error", err)
-		}
-		m.connection.joined = false
-	}
 	m.cancel()
+	conn := &m.connection
+	conn.joinMu.Lock()
+	defer conn.joinMu.Unlock()
+	if conn.joinedToken != "" {
+		if err := m.world.Leave(conn.joinedID, conn.joinedToken); err != nil {
+			m.log.Error("leave world", "character_id", conn.joinedID, "error", err)
+		}
+		conn.joinedToken = ""
+	}
 }

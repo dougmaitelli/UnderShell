@@ -39,14 +39,12 @@ type attackRequest struct {
 type pickupRequest struct {
 	id    int64
 	token string
-	reply chan PickupResult
+	reply chan *GroundItem
 }
 
-type restorePickupRequest struct {
-	id    int64
-	token string
-	item  GroundItem
-	reply chan bool
+type pickupCompletion struct {
+	restore *GroundItem
+	done    chan struct{}
 }
 
 type useConsumableRequest struct {

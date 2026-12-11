@@ -1,8 +1,6 @@
 package world
 
-import (
-	mathrand "math/rand/v2"
-)
+import mathrand "math/rand/v2"
 
 type lootSystem struct {
 	live   map[uint64]*GroundItem
@@ -33,37 +31,15 @@ func (s *lootSystem) rollDrops(target *Enemy) {
 	}
 }
 
-func (s *lootSystem) pickup(player *activePlayer, broadcast func()) PickupResult {
-	result := PickupResult{}
+func (s *lootSystem) take(player *activePlayer) *GroundItem {
 	if player == nil {
-		return result
+		return nil
 	}
 	for id, drop := range s.live {
-		if !drop.isWithinPickupRange(player) {
-			continue
+		if drop.isWithinPickupRange(player) {
+			delete(s.live, id)
+			return drop
 		}
-		result.Item, result.Found = *drop, true
-		delete(s.live, id)
-		break
 	}
-	if result.Found {
-		broadcast()
-	}
-	return result
-}
-
-func (s *lootSystem) restore(
-	player *activePlayer,
-	item GroundItem,
-	broadcast func(),
-) bool {
-	if player == nil || item.ID == 0 || item.Item == nil {
-		return false
-	}
-	if _, exists := s.live[item.ID]; exists {
-		return false
-	}
-	s.live[item.ID] = &item
-	broadcast()
-	return true
+	return nil
 }

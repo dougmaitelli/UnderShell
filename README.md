@@ -268,6 +268,9 @@ character key disconnects the older session.
 Reconnecting resumes the latest position and progression even if a save is
 still in flight. A normal server shutdown waits for accepted saves and reports
 an error if it cannot persist them.
+Disconnecting during login removes only that session, not a newer connection.
+If a pickup is interrupted, a committed item stays in inventory; if the save
+fails, the drop returns to its original spot in the running world.
 
 ## Content system
 

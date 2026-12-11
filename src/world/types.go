@@ -101,9 +101,11 @@ type AttackResult struct {
 	DefeatedIDs []uint64
 }
 
-type PickupResult struct {
-	Item  GroundItem
-	Found bool
+// PickupItem is the immutable inventory payload of a claimed ground drop.
+type PickupItem struct {
+	ItemKey  string
+	Name     string
+	MaxStack int
 }
 
 type ConsumableResult struct {

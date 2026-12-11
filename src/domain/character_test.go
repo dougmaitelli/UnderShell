@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateCharacterName(t *testing.T) {
 	tests := []struct {
@@ -20,6 +23,21 @@ func TestValidateCharacterName(t *testing.T) {
 				t.Fatalf("valid=%v, error=%v", test.valid, err)
 			}
 		})
+	}
+}
+
+func TestCharacterNameKeyMatchesEqualFold(t *testing.T) {
+	names := []string{
+		"  Σage", "σAGE", "ςage  ", "Kelvin", "Kelvin", "ſage", "SAGE",
+		"Straße", "STRASSE", "İpek", "ipek", "Café", "Cafe\u0301",
+	}
+	for _, a := range names {
+		for _, b := range names {
+			want := strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+			if got := CharacterNameKey(a) == CharacterNameKey(b); got != want {
+				t.Errorf("key equality for %q and %q = %t, want %t", a, b, got, want)
+			}
+		}
 	}
 }
 

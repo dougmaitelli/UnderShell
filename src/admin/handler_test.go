@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"sshrpg/src/domain"
 	"sshrpg/src/item"
@@ -301,6 +302,122 @@ func TestAdminBanDisconnectsPersistsAndUnbanWorksOffline(t *testing.T) {
 	}
 	if persisted.Banned {
 		t.Fatal("unban was not persisted")
+	}
+}
+
+func TestPendingAdmissionUsesCurrentBanAndRole(t *testing.T) {
+	h, manager, accounts, _, _, _ := testHandler(t)
+	ctx := t.Context()
+	char, err := accounts.Create(ctx, repository.CreateCharacterParams{
+		Name: "Σcout", KeyFingerprint: "SHA256:scout", PublicKeyType: "ssh-ed25519", PublicKey: "scout",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The SSH login has loaded an unbanned user, but has not entered the world.
+	pending := world.Player{ID: char.ID, Name: char.Name, Role: char.Role}
+	if _, err := h.ExecuteConsole(ctx, `/ban ςCOUT`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Admit(ctx, pending); !errors.Is(err, ErrAccountBanned) {
+		t.Fatalf("admission after offline ban = %v, want ErrAccountBanned", err)
+	}
+	if _, err := manager.FindOnlinePlayerByID(char.ID); !errors.Is(err, world.ErrPlayerNotOnline) {
+		t.Fatalf("banned account is not offline: %v", err)
+	}
+	if _, err := h.ExecuteConsole(ctx, `/unban σcout`); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.UpdateRole(ctx, char.ID, domain.CharacterRoleModerator); err != nil {
+		t.Fatal(err)
+	}
+	session, err := h.Admit(ctx, pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if role, ok := manager.AuthenticatedRole(char.ID, session.Token); !ok || role != domain.CharacterRoleModerator {
+		t.Fatalf("reconnected with stale access: role=%s authorized=%v", role, ok)
+	}
+}
+
+// Pause after the admission read, before the world has a session to disconnect.
+type pausedAdmission struct {
+	repository.CharacterRepository
+	accessRead, banResolved, resume chan struct{}
+}
+
+func (p *pausedAdmission) AccessByID(ctx context.Context, id int64) (domain.CharacterRole, bool, error) {
+	role, banned, err := p.CharacterRepository.AccessByID(ctx, id)
+	close(p.accessRead)
+	select {
+	case <-p.resume:
+	case <-ctx.Done():
+		return "", false, ctx.Err()
+	}
+	return role, banned, err
+}
+
+func (p *pausedAdmission) FindByName(ctx context.Context, name string) (*domain.Character, error) {
+	char, err := p.CharacterRepository.FindByName(ctx, name)
+	close(p.banResolved)
+	return char, err
+}
+
+func TestBanDisconnectsAdmissionAlreadyInProgress(t *testing.T) {
+	h, manager, accounts, _, _, char := testHandler(t)
+	p := &pausedAdmission{
+		CharacterRepository: accounts,
+		accessRead:          make(chan struct{}), banResolved: make(chan struct{}), resume: make(chan struct{}),
+	}
+	h.characters = p
+	type admission struct {
+		session world.Session
+		err     error
+	}
+	joined := make(chan admission, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go func() {
+		session, err := h.Admit(ctx, world.Player{ID: char.ID, Name: char.Name})
+		joined <- admission{session, err}
+	}()
+	select {
+	case <-p.accessRead:
+	case result := <-joined:
+		t.Fatalf("admission ended before access check: %v", result.err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	ban := make(chan error, 1)
+	go func() {
+		_, err := h.ExecuteConsole(ctx, `/ban "Target Player"`)
+		ban <- err
+	}()
+	select {
+	case <-p.banResolved:
+	case err := <-ban:
+		t.Fatalf("ban ended before resolving target: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	close(p.resume)
+	result := <-joined
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if err := <-ban; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := manager.AuthenticatedRole(char.ID, result.session.Token); ok {
+		t.Fatal("login overlapping ban retained a live session")
+	}
+	select {
+	case reason := <-result.session.Kicked:
+		if !strings.Contains(reason, "banned") {
+			t.Fatalf("disconnect reason = %q", reason)
+		}
+	default:
+		t.Fatal("overlapping admission was not disconnected by the ban")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"sshrpg/src/domain"
 	"sshrpg/src/persistence/entity"
 )
 
@@ -101,6 +102,7 @@ func TestOpenCreatesAndReopensCurrentSchema(t *testing.T) {
 		PublicKeyType:  "ssh-ed25519",
 		PublicKey:      "current-schema-key",
 		Name:           "Schema",
+		NameKey:        domain.CharacterNameKey("Schema"),
 		Role:           "moderator",
 		Banned:         true,
 		CreatedAt:      "now",

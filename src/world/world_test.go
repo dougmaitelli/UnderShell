@@ -201,6 +201,78 @@ func TestWallsBlockMovementAndReconnectReplacesSession(t *testing.T) {
 	}
 }
 
+func TestCanonicalPlayerNameTracksReconnectAndLeave(t *testing.T) {
+	manager := New(testAreas(t), nil, nil, nil)
+	defer closeTestWorld(t, manager)
+
+	first := joinTestPlayer(t, manager, Player{ID: 1, Name: "Σky"})
+	if p, err := manager.GrantLevels(" ςKY ", 1); err != nil || p.ID != 1 || p.Name != "Σky" {
+		t.Fatalf("grant to folded name returned %#v, %v", p, err)
+	}
+	replacement := joinTestPlayer(t, manager, Player{ID: 1, Name: "Lark"})
+	if _, err := manager.FindOnlinePlayer("σky"); !errors.Is(err, ErrPlayerNotOnline) {
+		t.Fatalf("lookup of former name: %v", err)
+	}
+	if err := manager.Leave(1, first.Token); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := manager.FindOnlinePlayer("lark"); err != nil || p.ID != 1 {
+		t.Fatalf("lookup after stale leave returned %#v, %v", p, err)
+	}
+	if err := manager.Leave(1, replacement.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.FindOnlinePlayer("lark"); !errors.Is(err, ErrPlayerNotOnline) {
+		t.Fatalf("lookup after leave: %v", err)
+	}
+	if _, err := manager.FindOnlinePlayerByID(1); !errors.Is(err, ErrPlayerNotOnline) {
+		t.Fatalf("ID lookup after leave: %v", err)
+	}
+}
+
+func TestStaffMutationsFollowCharacterIDWhenNameIsReused(t *testing.T) {
+	manager := New(testAreas(t), nil, nil, nil)
+	defer closeTestWorld(t, manager)
+
+	joinTestPlayer(t, manager, Player{ID: 1, Name: "Σky"})
+	target, err := manager.FindOnlinePlayer("ςKY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := joinTestPlayer(t, manager, Player{ID: 1, Name: "Lark"})
+	joinTestPlayer(t, manager, Player{ID: 2, Name: "ςKY", Role: domain.CharacterRoleUser})
+
+	if _, err := manager.SetPlayerRole(target.ID, domain.CharacterRoleModerator); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := manager.FindOnlinePlayerByID(target.ID); err != nil || p.Name != "Lark" || p.Role != domain.CharacterRoleModerator {
+		t.Fatalf("promoted player = %#v, %v", p, err)
+	}
+	if p, err := manager.KickPlayer(target.ID, "disconnected"); err != nil || p.Name != "Lark" {
+		t.Fatalf("kicked player = %#v, %v", p, err)
+	}
+	select {
+	case reason := <-replacement.Kicked:
+		if reason != "disconnected" {
+			t.Fatalf("kick reason = %q", reason)
+		}
+	default:
+		t.Fatal("replacement session did not receive kick")
+	}
+	if _, err := manager.FindOnlinePlayer("Lark"); !errors.Is(err, ErrPlayerNotOnline) {
+		t.Fatalf("name lookup after kick: %v", err)
+	}
+	if _, err := manager.KickPlayer(target.ID, "again"); !errors.Is(err, ErrPlayerNotOnline) {
+		t.Fatalf("kick of offline ID: %v", err)
+	}
+	if _, err := manager.SetPlayerRole(target.ID, domain.CharacterRoleAdmin); !errors.Is(err, ErrPlayerNotOnline) {
+		t.Fatalf("promotion of offline ID: %v", err)
+	}
+	if p, err := manager.FindOnlinePlayer("Σky"); err != nil || p.ID != 2 || p.Role != domain.CharacterRoleUser {
+		t.Fatalf("player who took old name = %#v, %v", p, err)
+	}
+}
+
 func TestUnknownOrBlockedSavedLocationUsesDefaultSpawn(t *testing.T) {
 	areas := testAreas(t)
 	if err := areas.SetDefaultSpawn("cavern", Point{X: 1, Y: 1}); err != nil {

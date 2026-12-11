@@ -31,9 +31,11 @@ type CreateCharacterParams struct {
 // Its callers work only with domain models, never persistence entities.
 type CharacterRepository interface {
 	FindByFingerprint(context.Context, string) (*domain.Character, error)
+	FindByName(context.Context, string) (*domain.Character, error)
+	AccessByID(context.Context, int64) (domain.CharacterRole, bool, error)
 	Create(context.Context, CreateCharacterParams) (*domain.Character, error)
 	UpdateRole(context.Context, int64, domain.CharacterRole) error
-	SetBanned(context.Context, string, bool) (*domain.Character, error)
+	SetBanned(context.Context, int64, bool) error
 }
 
 type BunCharacterRepository struct {
@@ -48,19 +50,47 @@ func (r *BunCharacterRepository) FindByFingerprint(
 	ctx context.Context,
 	fingerprint string,
 ) (*domain.Character, error) {
+	return r.findCharacter(ctx, "c.key_fingerprint = ?", fingerprint)
+}
+
+func (r *BunCharacterRepository) FindByName(ctx context.Context, name string) (*domain.Character, error) {
+	character, err := r.findCharacter(ctx, "c.name_key = ?", domain.CharacterNameKey(name))
+	if err == nil && character == nil {
+		return nil, ErrCharacterNotFound
+	}
+	return character, err
+}
+
+func (r *BunCharacterRepository) findCharacter(
+	ctx context.Context, condition, value string,
+) (*domain.Character, error) {
 	character := new(domain.Character)
 	err := r.checkpointQuery().
 		ColumnExpr("c.id, c.name, c.role, c.banned, COALESCE(p.gold, ?) AS gold", domain.DefaultStartingGold).
-		Where("c.key_fingerprint = ?", fingerprint).
+		Where(condition, value).
 		Scan(ctx, character)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("find character by fingerprint: %w", err)
+		return nil, fmt.Errorf("find character: %w", err)
 	}
 	character.Role = roleOrUser(character.Role)
 	return character, nil
+}
+
+func (r *BunCharacterRepository) AccessByID(ctx context.Context, id int64) (domain.CharacterRole, bool, error) {
+	var role domain.CharacterRole
+	var banned bool
+	err := r.db.NewSelect().Table("characters").Column("role", "banned").
+		Where("id = ?", id).Scan(ctx, &role, &banned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, ErrCharacterNotFound
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read character access: %w", err)
+	}
+	return roleOrUser(role), banned, nil
 }
 
 // Read both halves in a single statement so a concurrent save cannot split the snapshot.
@@ -105,6 +135,7 @@ func (r *BunCharacterRepository) Create(
 		PublicKeyType:  params.PublicKeyType,
 		PublicKey:      params.PublicKey,
 		Name:           name,
+		NameKey:        domain.CharacterNameKey(name),
 		Role:           string(domain.CharacterRoleUser),
 		CreatedAt:      now,
 		LastSeenAt:     now,
@@ -113,8 +144,8 @@ func (r *BunCharacterRepository) Create(
 	if err != nil {
 		lower := strings.ToLower(err.Error())
 		switch {
-		case strings.Contains(lower, "characters_name_ci_unique"),
-			strings.Contains(lower, "characters.name"):
+		case strings.Contains(lower, "characters_name_key_unique"),
+			strings.Contains(lower, "unique constraint failed: characters.name_key"):
 			return nil, ErrCharacterNameTaken
 		case strings.Contains(lower, "characters_key_fingerprint_key"),
 			strings.Contains(lower, "characters.key_fingerprint"):
@@ -134,50 +165,27 @@ func (r *BunCharacterRepository) UpdateRole(
 	if err := domain.ValidateCharacterRole(role); err != nil {
 		return err
 	}
-	result, err := r.db.NewUpdate().
-		Model((*entity.Character)(nil)).
-		Set("role = ?", role).
-		Where("id = ?", id).
-		Exec(ctx)
+	return r.updateAccess(ctx, id, "role = ?", role)
+}
+
+func (r *BunCharacterRepository) SetBanned(ctx context.Context, id int64, banned bool) error {
+	return r.updateAccess(ctx, id, "banned = ?", banned)
+}
+
+func (r *BunCharacterRepository) updateAccess(ctx context.Context, id int64, assignment string, value any) error {
+	result, err := r.db.NewUpdate().Model((*entity.Character)(nil)).
+		Set(assignment, value).Where("id = ?", id).Exec(ctx)
 	if err != nil {
-		return fmt.Errorf("update character role: %w", err)
+		return fmt.Errorf("update character access: %w", err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("read updated character role count: %w", err)
+		return fmt.Errorf("read updated character count: %w", err)
 	}
 	if affected == 0 {
 		return ErrCharacterNotFound
 	}
 	return nil
-}
-
-func (r *BunCharacterRepository) SetBanned(
-	ctx context.Context,
-	name string,
-	banned bool,
-) (*domain.Character, error) {
-	name = strings.ToLower(strings.TrimSpace(name))
-	record := new(entity.Character)
-	err := r.db.NewSelect().
-		Model(record).
-		Where("LOWER(name) = ?", name).
-		Scan(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrCharacterNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("find character for ban update: %w", err)
-	}
-	if _, err := r.db.NewUpdate().
-		Model(record).
-		Set("banned = ?", banned).
-		WherePK().
-		Exec(ctx); err != nil {
-		return nil, fmt.Errorf("update character ban: %w", err)
-	}
-	record.Banned = banned
-	return toDomain(record), nil
 }
 
 func (r *BunCharacterRepository) SaveCheckpoint(

@@ -88,7 +88,7 @@ func (r *Runner) Run(session ssh.Session, identity Identity) {
 		_, _ = io.WriteString(session, bannedAccountMessage+"\n")
 		return
 	}
-	if r.admin != nil && !r.admin.AllowsConnection(char) {
+	if !r.admin.AllowsConnection(char) {
 		_, _ = io.WriteString(session, maintenanceModeMessage+"\n")
 		return
 	}
@@ -147,8 +147,12 @@ func (r *Runner) Run(session ssh.Session, identity Identity) {
 	if final, ok := finalModel.(*gameModel); ok {
 		final.leaveWorld()
 		if err := final.connection.joinErr; err != nil {
-			r.log.Error("join world", "character_id", final.character.ID, "error", err)
-			_, _ = io.WriteString(session, "The game could not load your character. Please try again.\n")
+			if errors.Is(err, admin.ErrAccountBanned) {
+				_, _ = io.WriteString(session, bannedAccountMessage+"\n")
+			} else {
+				r.log.Error("join world", "character_id", final.character.ID, "error", err)
+				_, _ = io.WriteString(session, "The game could not load your character. Please try again.\n")
+			}
 		}
 	}
 	if runErr != nil &&

@@ -98,6 +98,11 @@ type adminFindPlayerRequest struct {
 	reply chan adminPlayerResult
 }
 
+type adminFindPlayerByIDRequest struct {
+	id    int64
+	reply chan adminPlayerResult
+}
+
 type adminPlayerResult struct {
 	player Player
 	err    error
@@ -135,13 +140,13 @@ type adminNotifyRequest struct {
 }
 
 type adminSetRoleRequest struct {
-	name  string
+	id    int64
 	role  domain.CharacterRole
 	reply chan adminPlayerResult
 }
 
 type adminKickRequest struct {
-	name   string
+	id     int64
 	reason string
 	reply  chan adminPlayerResult
 }

@@ -23,8 +23,9 @@ type runtimeState struct {
 func newRuntimeState(manager *Manager) *runtimeState {
 	state := &runtimeState{
 		players: playerSystem{
-			areas: manager.areas,
-			live:  make(map[int64]*activePlayer),
+			areas:     manager.areas,
+			live:      make(map[int64]*activePlayer),
+			byNameKey: make(map[string]*activePlayer),
 		},
 		enemies:      newEnemySystem(manager.areas),
 		loot:         newLootSystem(),
@@ -164,7 +165,9 @@ func (s *runtimeState) handle(event any) {
 		}
 		request.reply <- adminAuthorizeResult{role: player.Role, ok: true}
 	case adminFindPlayerRequest:
-		request.reply <- findAdminPlayer(&s.players, request.name)
+		request.reply <- onlinePlayerResult(s.players.byName(request.name))
+	case adminFindPlayerByIDRequest:
+		request.reply <- onlinePlayerResult(s.players.live[request.id])
 	case adminGrantExperienceRequest:
 		player := s.players.byName(request.name)
 		if player == nil {
@@ -271,7 +274,7 @@ func (s *runtimeState) handle(event any) {
 		})
 		request.reply <- true
 	case adminSetRoleRequest:
-		player := s.players.byName(request.name)
+		player := s.players.live[request.id]
 		if player == nil {
 			request.reply <- adminPlayerResult{err: ErrPlayerNotOnline}
 			return
@@ -284,7 +287,7 @@ func (s *runtimeState) handle(event any) {
 		s.broadcastArea(player.AreaID)
 		request.reply <- adminPlayerResult{player: player.Player}
 	case adminKickRequest:
-		player, err := s.players.kick(request.name, request.reason)
+		player, err := s.players.kick(request.id, request.reason)
 		if err == nil {
 			s.broadcastArea(player.AreaID)
 		}
@@ -292,8 +295,7 @@ func (s *runtimeState) handle(event any) {
 	}
 }
 
-func findAdminPlayer(players *playerSystem, name string) adminPlayerResult {
-	player := players.byName(name)
+func onlinePlayerResult(player *activePlayer) adminPlayerResult {
 	if player == nil {
 		return adminPlayerResult{err: ErrPlayerNotOnline}
 	}

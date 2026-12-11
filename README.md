@@ -96,9 +96,9 @@ Every command must begin with `/`.
 | `/maintenance <on\|off>` | Allow new connections from staff only |
 
 The final `player` argument can be omitted in chat, in which case the command
-targets its sender. It is required in the server console. Commands currently
-target online players. Character, area, and item names are case-insensitive;
-names containing spaces must be quoted:
+targets its sender. It is required in the server console. Character names use
+the same Unicode case-insensitive match at registration and in commands. Area
+and item names are also case-insensitive. Quote names containing spaces:
 
 ```text
 /item "Health Potion" 5 "Doug M"
@@ -122,7 +122,7 @@ mode is runtime state and starts disabled after a server restart.
 Bans are stored against the character account identified by its SSH key and
 survive disconnects and server restarts. `/ban` and `/unban` accept offline
 character names; the other player-targeting commands require their target to
-be online.
+be online. A ban also applies to a login already in progress.
 
 ## Run with Docker
 
@@ -232,6 +232,11 @@ Local development uses `data/game.db`, while the Compose production deployment
 uses PostgreSQL through `DATABASE_URL`. Both backends run the same Bun
 migrations and repositories. Persistent state includes characters, roles,
 positions, progression, inventories, equipment, gold, bans, and quests.
+
+On upgrade, if two existing character names match under Unicode case folding
+(`Σcout` and `ςcout`, for example), migration stops rather than merging accounts.
+Back up the database, rename one of the reported characters by ID while the
+server is stopped, then restart. Keep both characters' IDs and SSH keys intact.
 
 The default runtime directory also contains `ssh_host_ed25519`, the SSH server
 identity presented to clients. Back up the database and host key. Replacing the

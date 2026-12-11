@@ -34,8 +34,8 @@ func (m *gameModel) joinWorld() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := m.databaseContext()
 		defer cancel()
-		session, err := m.world.JoinContext(ctx, world.Player{
-			ID: m.character.ID, Name: m.character.Name, Role: m.character.Role,
+		session, err := m.admin.Admit(ctx, world.Player{
+			ID: m.character.ID, Name: m.character.Name,
 			EquipmentStats: m.equipmentStats(m.inventory),
 		})
 		return worldJoinedMsg{session: session, err: err}

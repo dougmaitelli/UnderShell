@@ -2,9 +2,9 @@ package world
 
 import (
 	"errors"
-	"strings"
 	"time"
 
+	"sshrpg/src/domain"
 	"sshrpg/src/item"
 )
 
@@ -13,6 +13,7 @@ var ErrPlayerNotOnline = errors.New("player is not online")
 type activePlayer struct {
 	Player
 	save     *characterSave
+	nameKey  string
 	token    string
 	updates  chan Snapshot
 	events   chan Event
@@ -22,8 +23,9 @@ type activePlayer struct {
 }
 
 type playerSystem struct {
-	areas *Areas
-	live  map[int64]*activePlayer
+	areas     *Areas
+	live      map[int64]*activePlayer
+	byNameKey map[string]*activePlayer
 }
 
 func (s *playerSystem) activeAreas() map[string]bool {
@@ -43,7 +45,7 @@ func (s *playerSystem) join(
 	changedAreas := map[string]bool{player.AreaID: true}
 	if previous := s.live[player.ID]; previous != nil {
 		changedAreas[previous.AreaID] = true
-		closePlayer(previous, "This character connected from another session.")
+		s.remove(previous, "This character connected from another session.")
 	}
 	if save != nil {
 		save.restore(&player)
@@ -52,6 +54,7 @@ func (s *playerSystem) join(
 	changedAreas[player.AreaID] = true
 	active := &activePlayer{
 		Player:  player,
+		nameKey: domain.CharacterNameKey(player.Name),
 		save:    save,
 		token:   newToken(),
 		updates: make(chan Snapshot, 1),
@@ -61,6 +64,7 @@ func (s *playerSystem) join(
 	}
 	active.record() // Persist spawn corrections even if the player never moves.
 	s.live[active.ID] = active
+	s.byNameKey[active.nameKey] = active
 	for _, message := range chatHistory {
 		active.chats <- message
 	}
@@ -80,13 +84,7 @@ func (s *playerSystem) authenticated(id int64, token string) *activePlayer {
 }
 
 func (s *playerSystem) byName(name string) *activePlayer {
-	name = strings.TrimSpace(name)
-	for _, player := range s.live {
-		if strings.EqualFold(player.Name, name) {
-			return player
-		}
-	}
-	return nil
+	return s.byNameKey[domain.CharacterNameKey(name)]
 }
 
 func (s *playerSystem) move(
@@ -129,20 +127,23 @@ func (s *playerSystem) leave(id int64, token string) bool {
 	if player == nil {
 		return false
 	}
-	delete(s.live, id)
-	closePlayer(player, "")
+	s.remove(player, "")
 	return true
 }
 
-func (s *playerSystem) kick(name, reason string) (Player, error) {
-	player := s.byName(name)
+func (s *playerSystem) kick(id int64, reason string) (Player, error) {
+	player := s.live[id]
 	if player == nil {
 		return Player{}, ErrPlayerNotOnline
 	}
+	s.remove(player, reason)
+	return player.Player, nil
+}
+
+func (s *playerSystem) remove(player *activePlayer, reason string) {
 	delete(s.live, player.ID)
-	result := player.Player
+	delete(s.byNameKey, player.nameKey)
 	closePlayer(player, reason)
-	return result, nil
 }
 
 func (s *playerSystem) place(player *Player) {
@@ -269,7 +270,7 @@ func (s *playerSystem) broadcastAreas(
 
 func (s *playerSystem) closeAll() {
 	for _, player := range s.live {
-		closePlayer(player, "")
+		s.remove(player, "")
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"sshrpg/src/domain"
@@ -19,6 +20,7 @@ var (
 	ErrPermissionDenied = errors.New("moderator or administrator role required")
 	ErrAdminRequired    = errors.New("administrator role required for this command")
 	ErrSlashRequired    = errors.New("commands must begin with /")
+	ErrAccountBanned    = errors.New("account is banned")
 )
 
 type Handler struct {
@@ -27,6 +29,8 @@ type Handler struct {
 	items       *item.Items
 	world       *world.Manager
 	maintenance atomic.Bool
+	// Keep admission and moderation ordered per account without retaining a lock per character.
+	accountLocks [64]sync.Mutex
 }
 
 func New(
@@ -39,6 +43,27 @@ func New(
 		characters: characters, inventories: inventories,
 		items: items, world: worldManager,
 	}
+}
+
+func (h *Handler) accountLock(id int64) *sync.Mutex {
+	return &h.accountLocks[uint64(id)%uint64(len(h.accountLocks))]
+}
+
+// Admit checks current access under the same lock that covers a ban's write
+// and disconnect. Either this session joins first and is kicked, or it cannot join.
+func (h *Handler) Admit(ctx context.Context, player world.Player) (world.Session, error) {
+	lock := h.accountLock(player.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	role, banned, err := h.characters.AccessByID(ctx, player.ID)
+	if err != nil {
+		return world.Session{}, err
+	}
+	if banned {
+		return world.Session{}, ErrAccountBanned
+	}
+	player.Role = role
+	return h.world.JoinContext(ctx, player)
 }
 
 func (h *Handler) ExecuteChat(
@@ -100,17 +125,17 @@ func (h *Handler) execute(
 		}
 		return h.promote(ctx, args)
 	case "kick":
-		return h.kick(args, role)
+		return h.kick(ctx, args, role)
 	case "ban":
 		if role != domain.CharacterRoleAdmin {
 			return "", ErrAdminRequired
 		}
-		return h.ban(ctx, args)
+		return h.setBanned(ctx, args, true)
 	case "unban":
 		if role != domain.CharacterRoleAdmin {
 			return "", ErrAdminRequired
 		}
-		return h.unban(ctx, args)
+		return h.setBanned(ctx, args, false)
 	case "m":
 		return h.serverMessage(args)
 	case "maintenance":
@@ -172,7 +197,19 @@ func (h *Handler) serverMessage(args []string) (string, error) {
 	return "Server message sent.", nil
 }
 
+func (h *Handler) onlineTargetID(ctx context.Context, name string) (int64, error) {
+	character, err := h.characters.FindByName(ctx, name)
+	if errors.Is(err, repository.ErrCharacterNotFound) {
+		return 0, playerError(name, world.ErrPlayerNotOnline)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return character.ID, nil
+}
+
 func (h *Handler) kick(
+	ctx context.Context,
 	args []string,
 	role domain.CharacterRole,
 ) (string, error) {
@@ -180,7 +217,14 @@ func (h *Handler) kick(
 	if err != nil {
 		return "", err
 	}
-	player, err := h.world.FindOnlinePlayer(target)
+	id, err := h.onlineTargetID(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	lock := h.accountLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	player, err := h.world.FindOnlinePlayerByID(id)
 	if err != nil {
 		return "", playerError(target, err)
 	}
@@ -189,7 +233,7 @@ func (h *Handler) kick(
 		return "", errors.New("moderators cannot kick administrators")
 	}
 	kicked, err := h.world.KickPlayer(
-		player.Name, "You were kicked from the game.",
+		player.ID, "You were kicked from the game.",
 	)
 	if err != nil {
 		return "", playerError(target, err)
@@ -197,40 +241,38 @@ func (h *Handler) kick(
 	return fmt.Sprintf("Kicked %s.", kicked.Name), nil
 }
 
-func (h *Handler) ban(ctx context.Context, args []string) (string, error) {
-	target, err := requiredPlayerArgument(args, "/ban <player>")
+func (h *Handler) setBanned(ctx context.Context, args []string, banned bool) (string, error) {
+	command := "ban"
+	if !banned {
+		command = "unban"
+	}
+	target, err := requiredPlayerArgument(args, "/"+command+" <player>")
 	if err != nil {
 		return "", err
 	}
-	character, err := h.characters.SetBanned(ctx, target, true)
+	character, err := h.characters.FindByName(ctx, target)
 	if errors.Is(err, repository.ErrCharacterNotFound) {
 		return "", fmt.Errorf("player %q does not exist", target)
 	}
 	if err != nil {
-		return "", fmt.Errorf("ban player: %w", err)
+		return "", err
+	}
+	lock := h.accountLock(character.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := h.characters.SetBanned(ctx, character.ID, banned); err != nil {
+		return "", fmt.Errorf("%s player: %w", command, err)
+	}
+	if !banned {
+		return fmt.Sprintf("Unbanned %s.", character.Name), nil
 	}
 	_, kickErr := h.world.KickPlayer(
-		character.Name, "This account has been permanently banned.",
+		character.ID, "This account has been permanently banned.",
 	)
 	if kickErr != nil && !errors.Is(kickErr, world.ErrPlayerNotOnline) {
 		return "", fmt.Errorf("disconnect banned player: %w", kickErr)
 	}
 	return fmt.Sprintf("Banned %s.", character.Name), nil
-}
-
-func (h *Handler) unban(ctx context.Context, args []string) (string, error) {
-	target, err := requiredPlayerArgument(args, "/unban <player>")
-	if err != nil {
-		return "", err
-	}
-	character, err := h.characters.SetBanned(ctx, target, false)
-	if errors.Is(err, repository.ErrCharacterNotFound) {
-		return "", fmt.Errorf("player %q does not exist", target)
-	}
-	if err != nil {
-		return "", fmt.Errorf("unban player: %w", err)
-	}
-	return fmt.Sprintf("Unbanned %s.", character.Name), nil
 }
 
 func requiredPlayerArgument(args []string, usage string) (string, error) {
@@ -255,7 +297,14 @@ func (h *Handler) promote(ctx context.Context, args []string) (string, error) {
 			)
 		}
 	}
-	player, err := h.world.FindOnlinePlayer(target)
+	id, err := h.onlineTargetID(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	lock := h.accountLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	player, err := h.world.FindOnlinePlayerByID(id)
 	if err != nil {
 		return "", playerError(target, err)
 	}
@@ -271,7 +320,7 @@ func (h *Handler) promote(ctx context.Context, args []string) (string, error) {
 		return "", fmt.Errorf("persist promoted role: %w", err)
 	}
 	promoted, err := h.world.SetPlayerRole(
-		player.Name, role,
+		player.ID, role,
 	)
 	if err != nil {
 		return "", playerError(target, err)

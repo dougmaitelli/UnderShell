@@ -63,6 +63,25 @@ type CharacterCheckpoint struct {
 	Vitality    int
 }
 
+// CharacterNameKey is the storage and lookup identity for a display name.
+// SimpleFold enumerates a rune's EqualFold class in increasing order, wrapping
+// to its smallest member. Do not normalize accents or expand multi-rune folds.
+func CharacterNameKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r < utf8.RuneSelf {
+			if r >= 'a' && r <= 'z' {
+				return r - 'a' + 'A'
+			}
+			return r
+		}
+		next := unicode.SimpleFold(r)
+		for next > r {
+			next = unicode.SimpleFold(next)
+		}
+		return next
+	}, strings.TrimSpace(name))
+}
+
 func ValidateCharacterName(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if utf8.RuneCountInString(value) < 3 || utf8.RuneCountInString(value) > 20 {

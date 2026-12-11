@@ -13,6 +13,7 @@ type Character struct {
 	PublicKeyType  string `bun:"public_key_type,notnull"`
 	PublicKey      string `bun:"public_key,notnull"`
 	Name           string `bun:"name,notnull"`
+	NameKey        string `bun:"name_key,notnull"`
 	Role           string `bun:"role,notnull,default:'user',type:TEXT CHECK (role IN ('user', 'moderator', 'admin'))"`
 	Banned         bool   `bun:"banned,notnull,default:false"`
 	CreatedAt      string `bun:"created_at,notnull"`

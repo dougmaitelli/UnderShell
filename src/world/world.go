@@ -238,6 +238,16 @@ func (m *Manager) FindOnlinePlayer(name string) (Player, error) {
 	return result.player, result.err
 }
 
+func (m *Manager) FindOnlinePlayerByID(id int64) (Player, error) {
+	result, open := request(m, func(reply chan adminPlayerResult) any {
+		return adminFindPlayerByIDRequest{id: id, reply: reply}
+	})
+	if !open {
+		return Player{}, ErrWorldClosed
+	}
+	return result.player, result.err
+}
+
 func (m *Manager) GrantExperience(name string, amount int64) (Player, error) {
 	result, open := request(m, func(reply chan adminPlayerResult) any {
 		return adminGrantExperienceRequest{name: name, amount: amount, reply: reply}
@@ -286,11 +296,11 @@ func (m *Manager) NotifyPlayer(id int64, message string, inventoryChanged bool) 
 }
 
 func (m *Manager) SetPlayerRole(
-	name string,
+	id int64,
 	role domain.CharacterRole,
 ) (Player, error) {
 	result, open := request(m, func(reply chan adminPlayerResult) any {
-		return adminSetRoleRequest{name: name, role: role, reply: reply}
+		return adminSetRoleRequest{id: id, role: role, reply: reply}
 	})
 	if !open {
 		return Player{}, ErrWorldClosed
@@ -298,9 +308,9 @@ func (m *Manager) SetPlayerRole(
 	return result.player, result.err
 }
 
-func (m *Manager) KickPlayer(name, reason string) (Player, error) {
+func (m *Manager) KickPlayer(id int64, reason string) (Player, error) {
 	result, open := request(m, func(reply chan adminPlayerResult) any {
-		return adminKickRequest{name: name, reason: reason, reply: reply}
+		return adminKickRequest{id: id, reason: reason, reply: reply}
 	})
 	if !open {
 		return Player{}, ErrWorldClosed

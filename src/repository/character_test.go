@@ -10,6 +10,73 @@ import (
 	"sshrpg/src/persistence"
 )
 
+func TestSQLiteCharacterNameIdentity(t *testing.T) {
+	database, err := persistence.Open(filepath.Join(t.TempDir(), "names.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeDatabase(t, database)
+	testCharacterNameIdentity(t, NewCharacterRepository(database.ORM()))
+}
+
+func testCharacterNameIdentity(t *testing.T, characters *BunCharacterRepository) {
+	t.Helper()
+	ctx := t.Context()
+	create := func(name, fingerprint string) (*domain.Character, error) {
+		return characters.Create(ctx, CreateCharacterParams{
+			KeyFingerprint: fingerprint, PublicKeyType: "ssh-ed25519", PublicKey: fingerprint, Name: name,
+		})
+	}
+	first, err := create("ςage", "name-key-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create("ΣAGE", "name-key-2"); !errors.Is(err, ErrCharacterNameTaken) {
+		t.Fatalf("registering fold-equivalent display name: %v", err)
+	}
+	found, err := characters.FindByName(ctx, "  σAgE  ")
+	if err != nil || found == nil || found.ID != first.ID || found.Name != "ςage" {
+		t.Fatalf("canonical name lookup = (%+v, %v)", found, err)
+	}
+	if found, err := characters.FindByName(ctx, "not registered"); found != nil || !errors.Is(err, ErrCharacterNotFound) {
+		t.Fatalf("unknown character = (%+v, %v)", found, err)
+	}
+	// Go's simple fold, unlike some SQL lowercasing locales, distinguishes
+	// dotted capital I from ASCII i. Staff mutations must affect only one ID.
+	dotted, err := create("İpek", "name-key-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ascii, err := create("ipek", "name-key-4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := characters.SetBanned(ctx, dotted.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := characters.UpdateRole(ctx, ascii.ID, domain.CharacterRoleModerator); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		lookup string
+		id     int64
+		role   domain.CharacterRole
+		banned bool
+	}{
+		{"İPEK", dotted.ID, domain.CharacterRoleUser, true},
+		{"IPEK", ascii.ID, domain.CharacterRoleModerator, false},
+	} {
+		found, err := characters.FindByName(ctx, want.lookup)
+		if err != nil || found == nil || found.ID != want.id {
+			t.Fatalf("lookup %q = (%+v, %v)", want.lookup, found, err)
+		}
+		role, banned, err := characters.AccessByID(ctx, found.ID)
+		if err != nil || role != want.role || banned != want.banned {
+			t.Fatalf("access for %q = (%q, %t, %v)", want.lookup, role, banned, err)
+		}
+	}
+}
+
 func TestCharacterIdentityAndPersistence(t *testing.T) {
 	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
@@ -67,12 +134,12 @@ func TestCharacterIdentityAndPersistence(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	banned, err := characters.SetBanned(ctx, "aRiA", true)
-	if err != nil {
+	if err := characters.SetBanned(ctx, created.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if !banned.Banned || banned.ID != created.ID {
-		t.Fatalf("banned character = %#v", banned)
+	role, banned, err := characters.AccessByID(ctx, created.ID)
+	if err != nil || !banned || role != domain.CharacterRoleAdmin {
+		t.Fatalf("access after role and ban updates = (%q, %t, %v)", role, banned, err)
 	}
 
 	found, err := characters.FindByFingerprint(ctx, "SHA256:first")
@@ -89,7 +156,7 @@ func TestCharacterIdentityAndPersistence(t *testing.T) {
 		found.Gold != domain.DefaultStartingGold {
 		t.Fatalf("unexpected character: %#v", found)
 	}
-	if _, err := characters.SetBanned(ctx, "ARIA", false); err != nil {
+	if err := characters.SetBanned(ctx, created.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	unbanned, err := characters.FindByFingerprint(ctx, "SHA256:first")
@@ -108,6 +175,12 @@ func TestCharacterIdentityAndPersistence(t *testing.T) {
 		ctx, created.ID+999, domain.CharacterRoleUser,
 	); !errors.Is(err, ErrCharacterNotFound) {
 		t.Fatalf("missing character role update error = %v", err)
+	}
+	if err := characters.SetBanned(ctx, created.ID+999, true); !errors.Is(err, ErrCharacterNotFound) {
+		t.Fatalf("missing character ban update error = %v", err)
+	}
+	if _, _, err := characters.AccessByID(ctx, created.ID+999); !errors.Is(err, ErrCharacterNotFound) {
+		t.Fatalf("missing character access error = %v", err)
 	}
 
 	_, err = characters.Create(ctx, CreateCharacterParams{

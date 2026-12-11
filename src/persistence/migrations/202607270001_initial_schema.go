@@ -9,11 +9,27 @@ import (
 	"sshrpg/src/persistence/entity"
 )
 
+// Freeze the original character table: later migrations add columns both to
+// existing installations and to databases created by this migration today.
+type initialCharacter struct {
+	bun.BaseModel `bun:"table:characters,alias:character"`
+
+	ID             int64  `bun:"id,pk,autoincrement"`
+	KeyFingerprint string `bun:"key_fingerprint,notnull,unique"`
+	PublicKeyType  string `bun:"public_key_type,notnull"`
+	PublicKey      string `bun:"public_key,notnull"`
+	Name           string `bun:"name,notnull"`
+	Role           string `bun:"role,notnull,default:'user',type:TEXT CHECK (role IN ('user', 'moderator', 'admin'))"`
+	Banned         bool   `bun:"banned,notnull,default:false"`
+	CreatedAt      string `bun:"created_at,notnull"`
+	LastSeenAt     string `bun:"last_seen_at,notnull"`
+}
+
 func init() {
 	Migrations.MustRegister(
 		func(ctx context.Context, db *bun.DB) error {
 			models := []any{
-				(*entity.Character)(nil),
+				(*initialCharacter)(nil),
 				(*entity.CharacterLocation)(nil),
 				(*entity.CharacterProgress)(nil),
 				(*entity.Inventory)(nil),

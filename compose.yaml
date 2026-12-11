@@ -17,6 +17,7 @@ services:
   game:
     build: .
     restart: unless-stopped
+    stop_grace_period: 45s
     depends_on:
       database:
         condition: service_healthy

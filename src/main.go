@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"sshrpg/src/admin"
 	"sshrpg/src/config"
@@ -107,31 +106,18 @@ func run(log *slog.Logger) (err error) {
 		return fmt.Errorf("configure SSH server: %w", err)
 	}
 
-	errs := make(chan error, 1)
-	go func() { errs <- server.ListenAndServe() }()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	go func() {
-		if err := adminCommands.RunConsole(context.Background(), os.Stdin, os.Stdout); err != nil {
+		if err := adminCommands.RunConsole(ctx, os.Stdin, os.Stdout); err != nil {
 			log.Error("admin console stopped", "error", err)
 		}
 	}()
 
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(signals)
-	select {
-	case sig := <-signals:
-		log.Info("shutting down", "signal", sig)
-	case err := <-errs:
-		if err != nil {
-			return fmt.Errorf("serve SSH: %w", err)
-		}
-		return nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
-		return fmt.Errorf("graceful SSH shutdown: %w", err)
+	// ListenAndServe closes admission and disconnects the terminals before
+	// the deferred world drain runs. The database stays open for that drain.
+	if err := server.ListenAndServe(ctx); err != nil {
+		return fmt.Errorf("serve SSH: %w", err)
 	}
 	return nil
 }

@@ -23,6 +23,13 @@ images updates the engine and bundled content without replacing either volume.
 Neither named volume is a backup; regularly back up PostgreSQL and the SSH host
 key separately.
 
+On `docker compose stop`, the game stops accepting SSH connections, disconnects
+online players, and allows up to five seconds for session cleanup. It then
+settles accepted pickups and flushes pending character saves before closing
+the database. Compose gives the game 45 seconds before sending `SIGKILL`;
+keep that grace period when deploying elsewhere. A failed final save is
+reported as a shutdown error.
+
 Compose reads the PostgreSQL database, user, and password from `.env`. The real
 file is ignored by Git; `.env.example` documents the required variables. Use a
 URL-safe password because Compose also uses it to construct `DATABASE_URL`.

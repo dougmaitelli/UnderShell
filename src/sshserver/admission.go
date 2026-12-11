@@ -1,6 +1,7 @@
 package sshserver
 
 import (
+	"context"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -77,6 +78,9 @@ type admissionController struct {
 	connectionsByIP map[string]int
 	connections     int
 	sessions        int
+	lifetime        context.Context
+	disconnect      context.CancelFunc
+	drained         chan struct{} // non-nil once admission is closed
 	handshakes      fixedWindowLimiter
 	registrations   fixedWindowLimiter
 
@@ -92,8 +96,10 @@ type admissionController struct {
 }
 
 func newAdmissionController(config AdmissionConfig) *admissionController {
+	lifetime, disconnect := context.WithCancel(context.Background())
 	return &admissionController{
 		config: config, connectionsByIP: make(map[string]int),
+		lifetime: lifetime, disconnect: disconnect,
 		handshakes:    newFixedWindowLimiter(time.Minute, config.HandshakesPerMinute),
 		registrations: newFixedWindowLimiter(time.Hour, config.RegistrationsPerHour),
 	}
@@ -107,7 +113,7 @@ func (a *admissionController) acquireConnection(ip string, now time.Time) bool {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.connections >= a.config.MaxConnections ||
+	if a.drained != nil || a.connections >= a.config.MaxConnections ||
 		a.connectionsByIP[ip] >= a.config.MaxConnectionsPerIP {
 		a.connectionsRejected.Add(1)
 		return false
@@ -136,7 +142,7 @@ func (a *admissionController) releaseConnection(ip string) {
 func (a *admissionController) acquireSession() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.sessions >= a.config.MaxSessions {
+	if a.drained != nil || a.sessions >= a.config.MaxSessions {
 		a.sessionsRejected.Add(1)
 		return false
 	}
@@ -144,6 +150,21 @@ func (a *admissionController) acquireSession() bool {
 	a.sessionsActive.Add(1)
 	a.sessionsAccepted.Add(1)
 	return true
+}
+
+// Stop admitting channels before disconnecting transports. A session slot
+// is released only after its runner has finished tearing down the game.
+func (a *admissionController) stop() <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.drained == nil {
+		a.drained = make(chan struct{})
+		a.disconnect()
+		if a.sessions == 0 {
+			close(a.drained)
+		}
+	}
+	return a.drained
 }
 
 func (a *admissionController) releaseSession() {
@@ -154,6 +175,9 @@ func (a *admissionController) releaseSession() {
 	}
 	a.sessions--
 	a.sessionsActive.Add(-1)
+	if a.drained != nil && a.sessions == 0 {
+		close(a.drained)
+	}
 }
 
 func (a *admissionController) AllowRegistration(ip string) bool {

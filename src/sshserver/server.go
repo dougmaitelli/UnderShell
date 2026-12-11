@@ -68,7 +68,11 @@ func New(
 					"handshakes_rejected", metrics.HandshakesRejected)
 				return nil
 			}
+			// Track the raw transport from acceptance, including handshakes that
+			// the SSH library has not yet added to its authenticated connections.
+			stopClose := context.AfterFunc(admission.lifetime, func() { _ = connection.Close() })
 			return &admittedConn{Conn: connection, release: func() {
+				stopClose()
 				admission.releaseConnection(ip)
 			}}
 		},
@@ -126,20 +130,37 @@ func (a *admissionController) handleSessionChannel(s *ssh.Server, conn *gossh.Se
 	ssh.DefaultSessionHandler(s, conn, ch, ctx)
 }
 
-func (s *Server) ListenAndServe() error {
-	s.log.Info("SSH RPG listening", "addr", s.server.Addr)
-	err := s.server.ListenAndServe()
-	if errors.Is(err, ssh.ErrServerClosed) {
-		return nil
+const sessionDrainTimeout = 5 * time.Second
+
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", s.server.Addr)
+	if err != nil {
+		return err
 	}
-	return err
+	s.log.Info("SSH RPG listening", "addr", listener.Addr())
+	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stop()
+	err = s.server.Serve(listener)
+	if ctx.Err() != nil && errors.Is(err, net.ErrClosed) {
+		err = nil
+	}
+	s.log.Info("SSH listener stopped; disconnecting players")
+	return errors.Join(err, s.disconnectSessions())
+}
+
+func (s *Server) disconnectSessions() error {
+	drained := s.admission.stop()
+	timer := time.NewTimer(sessionDrainTimeout)
+	defer timer.Stop()
+	select {
+	case <-drained:
+		return nil
+	case <-timer.C:
+		return fmt.Errorf("SSH session cleanup exceeded %s", sessionDrainTimeout)
+	}
 }
 
 func (s *Server) Metrics() AdmissionMetrics { return s.admission.metrics() }
-
-func (s *Server) Shutdown(ctx context.Context) error {
-	return s.server.Shutdown(ctx)
-}
 
 func loadOrCreateHostKey(path string) (gossh.Signer, error) {
 	data, err := os.ReadFile(path)

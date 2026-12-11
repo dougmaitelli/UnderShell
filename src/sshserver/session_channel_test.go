@@ -74,6 +74,80 @@ func localSSHClient(t *testing.T, s *Server) *gossh.Client {
 	return gossh.NewClient(conn, chans, reqs)
 }
 
+func TestShutdownDisconnectsActiveGameBeforeDrainingSaves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := singleSessionServer(t)
+		started, canceled, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		s.server.Handler = channelGame(func(sess ssh.Session) {
+			close(started)
+			<-sess.Context().Done()
+			close(canceled)
+			<-finish
+		})
+		client := localSSHClient(t, s)
+		defer client.Close()
+		game, err := client.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := game.Shell(); err != nil {
+			t.Fatal(err)
+		}
+		<-started
+		then := time.Now()
+		done := make(chan error, 1)
+		go func() { done <- s.disconnectSessions() }()
+		<-canceled // The idle client never requested a disconnect.
+		select {
+		case err := <-done:
+			t.Fatalf("returned before game cleanup: %v", err)
+		default:
+		}
+		close(finish)
+		if err = <-done; err != nil || !time.Now().Equal(then) {
+			t.Fatalf("session drain took %s, error %v", time.Since(then), err)
+		}
+		synctest.Wait()
+		if s.Metrics().SessionsActive != 0 || s.admission.acquireSession() {
+			t.Fatal("game admission remained open after shutdown")
+		}
+	})
+}
+
+func TestShutdownLeavesSaveBudgetWhenSessionCleanupStalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := singleSessionServer(t)
+		if !s.admission.acquireSession() {
+			t.Fatal("expected a session slot")
+		}
+		defer s.admission.releaseSession()
+		then := time.Now()
+		if err := s.disconnectSessions(); err == nil || time.Since(then) != sessionDrainTimeout {
+			t.Fatalf("stalled session drain: %v after %s", err, time.Since(then))
+		}
+	})
+}
+
+func TestShutdownDisconnectsIncompleteHandshake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := singleSessionServer(t)
+		local, peer := net.Pipe()
+		defer peer.Close()
+		go s.server.HandleConn(local)
+		greeting := make([]byte, 255)
+		if n, err := peer.Read(greeting); err != nil || !strings.HasPrefix(string(greeting[:n]), "SSH-2.0-") {
+			t.Fatalf("handshake greeting %q: %v", greeting[:n], err)
+		}
+		then := time.Now()
+		if err := s.disconnectSessions(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := peer.Read(greeting); !errors.Is(err, io.EOF) || !time.Now().Equal(then) {
+			t.Fatalf("handshake did not close immediately: %v after %s", err, time.Since(then))
+		}
+	})
+}
+
 func TestSessionChannelLifetime(t *testing.T) {
 	s := singleSessionServer(t)
 	synctest.Test(t, func(t *testing.T) {

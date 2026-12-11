@@ -151,6 +151,15 @@ To measure one area broadcast to 1, 16, or 64 players with 16 enemies and
 GOMAXPROCS=1 go test -run '^$' -bench '^BenchmarkBroadcastArea$' -benchmem ./src/world
 ```
 
+To measure one UI recipient deciding whether an unchanged 80×24 view needs
+a redraw, run the snapshot comparison benchmark. All entities are visible;
+the largest case matches the 64-player broadcast above. Timing excludes
+snapshot construction, delivery, and drawing the frame.
+
+```sh
+GOMAXPROCS=1 go test -run '^$' -bench '^BenchmarkSnapshotAffectsView$' -benchmem ./src/ui
+```
+
 ## License
 
 The UnderShell engine (`src/`) and its build scripts are licensed under the

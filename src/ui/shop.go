@@ -25,7 +25,9 @@ const (
 type shopState struct {
 	npc      *npcconfig.Definition
 	tab      shopTab
-	selected int
+	buyIndex int
+	sellSlot int
+	sellKey  string
 	inFlight bool
 	message  string
 }
@@ -63,7 +65,7 @@ type shopTradeMsg struct {
 func (s *shopState) open(npc *npcconfig.Definition) {
 	s.npc = npc
 	s.tab = shopTabBuy
-	s.selected = 0
+	s.buyIndex = 0
 	s.inFlight = false
 	s.message = ""
 }
@@ -94,6 +96,20 @@ func (s *shopState) sellEntries(
 	return entries
 }
 
+// A refresh can move a stack to another row or reuse its slot for a different item.
+func (s *shopState) sellIndex(entries []shopSellEntry) int {
+	for i, entry := range entries {
+		if entry.Item.Slot == s.sellSlot && entry.Item.ItemKey == s.sellKey {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *shopState) selectSell(entry shopSellEntry) {
+	s.sellSlot, s.sellKey = entry.Item.Slot, entry.Item.ItemKey
+}
+
 func (s *shopState) view(
 	character *domain.Character,
 	inventory *domain.Inventory,
@@ -112,9 +128,14 @@ func (s *shopState) view(
 			Name: configured.Item.Name, BuyPrice: configured.BuyPrice,
 		})
 	}
+	sell := s.sellEntries(inventory, definitions)
+	selected := s.buyIndex
+	if s.tab == shopTabSell {
+		selected = s.sellIndex(sell)
+	}
 	return ShopView{
-		NPCName: s.npc.Name, Tab: s.tab, Selected: s.selected, Gold: gold,
-		Stock: stock, Sell: s.sellEntries(inventory, definitions),
+		NPCName: s.npc.Name, Tab: s.tab, Selected: selected, Gold: gold,
+		Stock: stock, Sell: sell,
 		Message: s.message, InFlight: s.inFlight,
 	}
 }
@@ -154,38 +175,53 @@ func (m *gameModel) updateShopInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "tab" {
 		if m.shop.tab == shopTabBuy {
 			m.shop.tab = shopTabSell
+			m.shop.sellKey = ""
+			if entries := m.shopSellEntries(); len(entries) > 0 {
+				m.shop.selectSell(entries[0])
+			}
 		} else {
 			m.shop.tab = shopTabBuy
+			m.shop.buyIndex = 0
 		}
-		m.shop.selected = 0
 		m.shop.message = ""
 		return m, nil
 	}
+	var sell []shopSellEntry
+	index := m.shop.buyIndex
 	count := len(m.shop.npc.Stock)
 	if m.shop.tab == shopTabSell {
-		count = len(m.shopSellEntries())
+		sell = m.shopSellEntries()
+		count, index = len(sell), m.shop.sellIndex(sell)
 	}
 	switch key {
-	case "up", "w":
-		if count > 0 {
-			m.shop.selected = (m.shop.selected - 1 + count) % count
-		}
-	case "down", "s":
-		if count > 0 {
-			m.shop.selected = (m.shop.selected + 1) % count
-		}
-	case "e", "space":
+	case "up", "w", "down", "s":
 		if count == 0 {
+			return m, nil
+		}
+		if key == "up" || key == "w" {
+			index = (max(index, 0) + count - 1) % count
+		} else {
+			index = (index + 1) % count
+		}
+		if m.shop.tab == shopTabSell {
+			m.shop.selectSell(sell[index])
+		} else {
+			m.shop.buyIndex = index
+		}
+		m.shop.message = ""
+	case "e", "space":
+		if index < 0 || index >= count {
+			if count > 0 {
+				m.shop.message = "Selection changed. Select an item to trade."
+			}
 			return m, nil
 		}
 		m.shop.inFlight = true
 		m.shop.message = ""
 		if m.shop.tab == shopTabBuy {
-			return m, m.buyShopItem(m.shop.npc.Stock[m.shop.selected])
+			return m, m.buyShopItem(m.shop.npc.Stock[index])
 		}
-		return m, m.sellShopItem(
-			m.shopSellEntries()[m.shop.selected],
-		)
+		return m, m.sellShopItem(sell[index])
 	}
 	return m, nil
 }
@@ -239,14 +275,6 @@ func (m *gameModel) updateShopTrade(msg shopTradeMsg) (tea.Model, tea.Cmd) {
 		eventMessage = "Bought " + msg.itemName
 	} else {
 		m.shop.message = "Sold " + msg.itemName + "."
-	}
-	if m.shop.tab == shopTabSell {
-		count := len(m.shopSellEntries())
-		if count == 0 {
-			m.shop.selected = 0
-		} else if m.shop.selected >= count {
-			m.shop.selected = count - 1
-		}
 	}
 	return m, m.addEvent(EventView{
 		Kind: world.EventTrade, Message: eventMessage,

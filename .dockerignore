@@ -1,0 +1,14 @@
+# Only the module manifests, engine source and game content are build inputs.
+**
+!go.mod
+!go.sum
+!src/**
+!content/**
+
+# Also reject local state if it is placed inside an included directory.
+**/.git
+**/.env*
+**/ssh_host_*
+**/*.db*
+**/*.sqlite*
+**/*_test.go

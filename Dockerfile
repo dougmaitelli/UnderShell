@@ -2,14 +2,14 @@ FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
+COPY src/ ./src/
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o /sshrpg ./src
 
 FROM alpine:3.24
 RUN addgroup -S game && adduser -S -G game game
 WORKDIR /app
 COPY --from=build /sshrpg /usr/local/bin/sshrpg
-COPY --from=build /src/content /app/content
+COPY content/ /app/content/
 RUN mkdir /app/data && chown game:game /app/data
 USER game
 ENV SSH_LISTEN_ADDR=:2222

@@ -196,6 +196,40 @@ func TestFailedCheckpointSurvivesDisconnect(t *testing.T) {
 	}
 }
 
+func TestGrantFlushAfterFailedMovementCheckpoint(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		initial := domain.CharacterCheckpoint{AreaID: "meadow", X: 1, Y: 1, Level: 1}
+		store := &checkpointMemory{stored: initial}
+		moveErr := errors.New("movement save failed")
+		store.before = func(_ context.Context, state domain.CharacterCheckpoint) error {
+			if state.Level == initial.Level {
+				return moveErr
+			}
+			return nil
+		}
+		m := NewPersistent(testAreas(t), nil, nil, nil, store)
+		defer closeTestWorld(t, m)
+		s := joinTestPlayer(t, m, Player{ID: 1, Name: "Aria"})
+		m.Move(1, s.Token, 1, 0)
+		if err := m.FlushCharacter(t.Context(), 1); !errors.Is(err, moveErr) {
+			t.Fatalf("movement flush = %v, want %v", err, moveErr)
+		}
+
+		// The worker is backing off. The grant must wait for a checkpoint
+		// that includes it, not inherit the preceding movement error.
+		if _, err := m.GrantLevels("Aria", 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.FlushCharacter(t.Context(), 1); err != nil {
+			t.Fatalf("grant flush = %v", err)
+		}
+		want := domain.CharacterCheckpoint{AreaID: "cavern", X: 1, Y: 1, Level: 2, SkillPoints: 1}
+		if got, _ := store.LoadCheckpoint(t.Context(), 1); got != want {
+			t.Fatalf("grant acknowledged with stored checkpoint %+v, want %+v", got, want)
+		}
+	})
+}
+
 func TestCloseReportsUnpersistedCheckpoint(t *testing.T) {
 	unavailable := errors.New("storage unavailable")
 	store := &checkpointMemory{before: func(context.Context, domain.CharacterCheckpoint) error { return unavailable }}

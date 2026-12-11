@@ -38,6 +38,7 @@ type characterSave struct {
 	latest    domain.CharacterCheckpoint
 	revision  uint64
 	committed uint64
+	attempted uint64 // revision covered by the last completed write, successful or not
 	changed   chan struct{}
 	lastErr   error
 }
@@ -146,7 +147,7 @@ func (e *characterSave) write() {
 
 		q.mu.Lock()
 		firstFailure := err != nil && e.lastErr == nil
-		e.lastErr = err
+		e.attempted, e.lastErr = revision, err
 		if err == nil {
 			e.committed = revision
 		}
@@ -186,7 +187,7 @@ func (q *checkpointQueue) flush(ctx context.Context, id int64) error {
 		return nil
 	}
 	for target := e.revision; e.committed < target; {
-		if e.lastErr != nil {
+		if e.attempted >= target && e.lastErr != nil {
 			return e.lastErr
 		}
 		if e.changed == nil {

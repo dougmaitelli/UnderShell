@@ -153,6 +153,9 @@ canceled or times out before admission, the original player stays online.
 Reconnecting resumes the latest position and progression even if a save is
 still in flight. A normal server shutdown waits for accepted saves and reports
 an error if it cannot persist them.
+`/exp` and `/lvl` wait for a save that includes the grant. If that save fails,
+the grant is still applied in memory and the server retries the save. Check the
+player's progress before repeating the command; a second grant is not a retry.
 Inventory, gold, quest progress, and equipment bonuses follow the latest
 committed change, even if an older terminal finishes a command after reconnect.
 Disconnecting during login removes only that session, not a newer connection.

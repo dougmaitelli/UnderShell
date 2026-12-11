@@ -6,13 +6,15 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-undershell}
       POSTGRES_USER: ${POSTGRES_USER:-undershell}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      GAME_DB_PASSWORD: ${GAME_DB_PASSWORD:?set a separate GAME_DB_PASSWORD in .env}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
       timeout: 5s
       retries: 10
     volumes:
       - database-data:/var/lib/postgresql/data
+      - ./deploy/postgres/10-game-role.sql:/docker-entrypoint-initdb.d/10-game-role.sql:ro
 
   game:
     build: .
@@ -22,7 +24,7 @@ services:
       database:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-undershell}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB:-undershell}?sslmode=disable
+      DATABASE_URL: postgres://undershell_game:${GAME_DB_PASSWORD:?set GAME_DB_PASSWORD in .env}@database:5432/${POSTGRES_DB:-undershell}?sslmode=disable
       SSH_MAX_CONNECTIONS: ${SSH_MAX_CONNECTIONS:-128}
       SSH_MAX_CONNECTIONS_PER_IP: ${SSH_MAX_CONNECTIONS_PER_IP:-2}
       SSH_MAX_SESSIONS: ${SSH_MAX_SESSIONS:-64}

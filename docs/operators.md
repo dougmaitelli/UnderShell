@@ -30,9 +30,41 @@ the database. Compose gives the game 45 seconds before sending `SIGKILL`;
 keep that grace period when deploying elsewhere. A failed final save is
 reported as a shutdown error.
 
-Compose reads the PostgreSQL database, user, and password from `.env`. The real
-file is ignored by Git; `.env.example` documents the required variables. Use a
-URL-safe password because Compose also uses it to construct `DATABASE_URL`.
+Set two different passwords in `.env` before first startup. `POSTGRES_USER`
+and `POSTGRES_PASSWORD` are cluster administrator credentials; only the
+database container receives them. The game connects as `undershell_game`
+using `GAME_DB_PASSWORD`. Use URL-safe characters for that password (for
+example, `openssl rand -hex 32`). The game role owns its schema and can run
+its migrations, but cannot create databases or roles. Reserve the role and
+schema name `undershell_game` for this purpose.
+
+### Upgrade an existing Compose database
+
+PostgreSQL runs initialization scripts only on an empty volume. For a volume
+from the single-password deployment, keep its original `POSTGRES_DB`,
+`POSTGRES_USER`, and `POSTGRES_PASSWORD`. Add a new `GAME_DB_PASSWORD` to
+`.env`, then run:
+
+```sh
+set -e
+docker compose stop game
+umask 077
+docker compose exec -T database sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$HOME/undershell-$(date +%Y%m%d-%H%M%S).dump"
+docker compose up -d --wait database
+docker compose exec -T database sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/10-game-role.sql'
+docker compose up -d --build game
+```
+
+Keep the backup outside the repository. The SQL moves the engine tables,
+including migration history, into the game schema in one transaction. It
+leaves unrelated tables and database ownership unchanged. Run it **once**:
+it refuses to adopt an existing role. If the original administrator is named
+`undershell_game`, rename that login using a separate administrator connection
+and update `POSTGRES_USER` before upgrading. Do not remove the volume.
+
+After upgrading, rotate the old administrator password with `psql`'s
+`\password` command and update `.env`; changing `.env` alone does not rotate
+a password on an initialized volume.
 
 ## Configuration
 

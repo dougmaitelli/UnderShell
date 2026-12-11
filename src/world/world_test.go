@@ -3,6 +3,7 @@ package world
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,70 @@ import (
 	"sshrpg/src/enemy"
 	"sshrpg/src/item"
 )
+
+func TestCombatExperienceStopsAtLevelCap(t *testing.T) {
+	const capLevel = domain.MaxCharacterLevel
+	for _, tc := range []struct {
+		name                  string
+		level, points         int
+		xp, reward            int64
+		wantLevel, wantPoints int
+		wantXP                int64
+		wantMessage           string
+	}{
+		{"massive award", 1, 0, 5, math.MaxInt64, capLevel, capLevel - 1, 0, fmt.Sprintf("Level up! Reached level %d (+%d SP)", capLevel, capLevel-1)},
+		{"below threshold", capLevel - 1, 4, ExperienceToNextLevel(capLevel-1) - 2, 1, capLevel - 1, 4, ExperienceToNextLevel(capLevel-1) - 1, "Gained 1 XP"},
+		{"exact threshold", capLevel - 1, 4, ExperienceToNextLevel(capLevel-1) - 1, 1, capLevel, 5, 0, fmt.Sprintf("Level up! Reached level %d (+1 SP)", capLevel)},
+		{"already capped", capLevel, 9, 0, math.MaxInt64, capLevel, 9, 0, ""},
+		{"full point balance", capLevel - 1, math.MaxInt, 0, math.MaxInt64, capLevel, math.MaxInt, 0, fmt.Sprintf("Level up! Reached level %d (+0 SP)", capLevel)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &activePlayer{Player: Player{Level: tc.level, Experience: tc.xp, SkillPoints: tc.points}, events: make(chan Event, 32)}
+			p.grantExperience(tc.reward)
+			if p.Level != tc.wantLevel || p.SkillPoints != tc.wantPoints || p.Experience != tc.wantXP {
+				t.Fatalf("level/points/XP = %d/%d/%d, want %d/%d/%d", p.Level, p.SkillPoints, p.Experience, tc.wantLevel, tc.wantPoints, tc.wantXP)
+			}
+			if tc.wantMessage != "" {
+				if got := receiveEvent(t, p.events); got.Kind != EventProgression || got.Message != tc.wantMessage {
+					t.Fatalf("progression event = %+v, want %q", got, tc.wantMessage)
+				}
+			}
+			if len(p.events) != 0 {
+				t.Fatalf("unexpected additional event: %+v", <-p.events)
+			}
+		})
+	}
+}
+
+func TestAboveCapCharacterCannotJoin(t *testing.T) {
+	store := &checkpointMemory{stored: domain.CharacterCheckpoint{Level: math.MaxInt, SkillPoints: 42}}
+	p := Player{ID: 1, Name: "Aria"}
+	manager := NewPersistent(testAreas(t), nil, nil, nil, store)
+	defer closeTestWorld(t, manager)
+	if _, err := manager.JoinContext(t.Context(), p); err == nil {
+		t.Fatal("admitted above-cap checkpoint")
+	}
+	saved, _ := store.LoadCheckpoint(t.Context(), p.ID)
+	if saved.Level != math.MaxInt || saved.SkillPoints != 42 {
+		t.Fatalf("refused save was modified: %+v", saved)
+	}
+	saved.Level = domain.MaxCharacterLevel
+	saved.Experience = 123 // A legacy save at the cap may still carry XP.
+	if err := store.SaveCheckpoint(t.Context(), p.ID, saved); err != nil {
+		t.Fatal(err)
+	}
+	s := joinTestPlayer(t, manager, p)
+	got := receiveSnapshot(t, s.Updates).Players[0]
+	if got.Level != domain.MaxCharacterLevel || got.SkillPoints != 42 || got.Experience != 0 {
+		t.Fatalf("login after repairing saved level: %+v", got)
+	}
+	memory := New(testAreas(t), nil, nil, nil)
+	defer closeTestWorld(t, memory)
+	p.Level = domain.MaxCharacterLevel + 1
+	if _, err := memory.JoinContext(t.Context(), p); err == nil {
+		t.Fatal("admitted above-cap player into an in-memory world")
+	}
+}
 
 func TestManagerCloseIsIdempotentAndAPIsReturnAfterShutdown(t *testing.T) {
 	manager := New(testAreas(t), nil, nil, nil)
@@ -573,19 +638,10 @@ func TestAttackDamagesAndDefeatsNearbyEnemy(t *testing.T) {
 	if combatEvent.Kind != EventCombat || combatEvent.Message != "Defeated Slime" {
 		t.Fatalf("combat event = %#v", combatEvent)
 	}
-	xpEvent := receiveEvent(t, session.Events)
-	if xpEvent.Kind != EventProgression || xpEvent.Message != "Gained 125 XP" {
-		t.Fatalf("XP event = %#v", xpEvent)
-	}
 	levelEvent := receiveEvent(t, session.Events)
 	if levelEvent.Kind != EventProgression ||
-		levelEvent.Message != "Level up! Reached level 2" {
+		levelEvent.Message != "Level up! Reached level 2 (+1 SP)" {
 		t.Fatalf("level event = %#v", levelEvent)
-	}
-	pointEvent := receiveEvent(t, session.Events)
-	if pointEvent.Kind != EventProgression ||
-		pointEvent.Message != "Gained 1 skill point" {
-		t.Fatalf("skill-point event = %#v", pointEvent)
 	}
 }
 

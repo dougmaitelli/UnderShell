@@ -155,6 +155,8 @@ func (s *playerSystem) place(player *Player) {
 	}
 	if player.Level < 1 {
 		player.Level = 1
+	} else if player.Level == domain.MaxCharacterLevel {
+		player.Experience = 0
 	}
 	area, ok := s.areas.Area(player.AreaID)
 	if !ok {

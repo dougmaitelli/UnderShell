@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sync"
 
 	"sshrpg/src/domain"
@@ -118,6 +119,8 @@ func (m *Manager) JoinContext(ctx context.Context, player Player) (Session, erro
 		if err != nil {
 			return Session{}, err
 		}
+	} else if player.Level > domain.MaxCharacterLevel {
+		return Session{}, fmt.Errorf("character %d level %d exceeds maximum %d", player.ID, player.Level, domain.MaxCharacterLevel)
 	}
 	reply := make(chan Session, 1)
 	select {

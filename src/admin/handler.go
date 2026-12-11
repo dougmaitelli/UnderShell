@@ -350,6 +350,9 @@ func (h *Handler) giveExperience(
 	if err := h.world.FlushCharacter(ctx, player.ID); err != nil {
 		return "", fmt.Errorf("save granted progress: %w", err)
 	}
+	if player.Level == domain.MaxCharacterLevel {
+		return fmt.Sprintf("%s reached maximum level %d.", player.Name, player.Level), nil
+	}
 	return fmt.Sprintf("Granted %d XP to %s.", amount, player.Name), nil
 }
 

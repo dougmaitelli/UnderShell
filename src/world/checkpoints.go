@@ -78,6 +78,10 @@ func (q *checkpointQueue) acquire(ctx context.Context, id int64) (*characterSave
 			e.releaseLocked()
 			return nil, fmt.Errorf("load character %d checkpoint: %w", id, err)
 		}
+		if state.Level > domain.MaxCharacterLevel {
+			e.releaseLocked()
+			return nil, fmt.Errorf("character %d saved level %d exceeds maximum %d", id, state.Level, domain.MaxCharacterLevel)
+		}
 		e.latest, e.loaded = state, true
 	}
 	return e, nil

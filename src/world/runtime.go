@@ -3,6 +3,8 @@ package world
 import (
 	"fmt"
 	"time"
+
+	"sshrpg/src/domain"
 )
 
 const (
@@ -192,15 +194,18 @@ func (s *runtimeState) handle(event any) {
 			request.reply <- adminPlayerResult{err: ErrPlayerNotOnline}
 			return
 		}
+		if player.Level == domain.MaxCharacterLevel {
+			request.reply <- adminPlayerResult{err: fmt.Errorf("already at maximum level %d", domain.MaxCharacterLevel)}
+			return
+		}
 		previousLevel := player.Level
 		grantExperience(&player.Player, request.amount)
 		player.record()
-		sendEvent(player, Event{
-			Kind: EventAdmin,
-			Message: fmt.Sprintf(
-				"An administrator granted you %d XP", request.amount,
-			),
-		})
+		if player.Level < domain.MaxCharacterLevel {
+			sendEvent(player, Event{
+				Kind: EventAdmin, Message: fmt.Sprintf("An administrator granted you %d XP", request.amount),
+			})
+		}
 		if player.Level > previousLevel {
 			sendEvent(player, Event{
 				Kind:    EventProgression,
@@ -215,7 +220,11 @@ func (s *runtimeState) handle(event any) {
 			request.reply <- adminPlayerResult{err: ErrPlayerNotOnline}
 			return
 		}
-		player.grantLevels(request.amount)
+		if request.amount < 1 || request.amount > domain.MaxCharacterLevel-player.Level {
+			request.reply <- adminPlayerResult{err: fmt.Errorf("level grant must be positive and cannot exceed level %d", domain.MaxCharacterLevel)}
+			return
+		}
+		player.gainLevels(request.amount)
 		player.record()
 		sendEvent(player, Event{
 			Kind: EventAdmin,

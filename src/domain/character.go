@@ -12,6 +12,7 @@ var ErrInvalidCharacterName = errors.New("name must be 3-20 printable characters
 var ErrInvalidCharacterRole = errors.New("role must be user, moderator, or admin")
 
 const DefaultStartingGold = 100
+const MaxCharacterLevel = 1000
 
 type CharacterRole string
 

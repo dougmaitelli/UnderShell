@@ -55,6 +55,38 @@ func TestChatCommandsRequireAdminAndDefaultTargetToSender(t *testing.T) {
 	}
 }
 
+func TestStaffGrantsAtLevelCap(t *testing.T) {
+	handler, manager, characters, _, adminPlayer, target := testHandler(t)
+	mustJoin(t, manager, target)
+	ctx := t.Context()
+	mustJoin(t, manager, adminPlayer)
+	if _, err := handler.ExecuteConsole(ctx, `/lvl 999 "Admin Player"`); err != nil {
+		t.Fatal(err)
+	}
+	exact, err := characters.FindByName(ctx, adminPlayer.Name)
+	if err != nil || exact.Level != domain.MaxCharacterLevel || exact.SkillPoints != 999 || exact.Experience != 0 {
+		t.Fatalf("exact level grant: %+v, %v", exact, err)
+	}
+	if _, err := handler.ExecuteConsole(ctx, `/lvl 1000 "Target Player"`); err == nil {
+		t.Fatal("level grant overshot the cap")
+	}
+	if _, err := handler.ExecuteConsole(ctx, `/lvl 998 "Target Player"`); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := handler.ExecuteConsole(ctx, `/exp 9223372036854775807 "Target Player"`); err != nil || msg != "Target Player reached maximum level 1000." {
+		t.Fatalf("XP at level 999: %q, %v", msg, err)
+	}
+	for _, command := range []string{`/exp 1 "Target Player"`, `/lvl 1 "Target Player"`} {
+		if _, err := handler.ExecuteConsole(ctx, command); err == nil {
+			t.Fatalf("accepted %s at the cap", command)
+		}
+	}
+	state, err := characters.FindByName(ctx, target.Name)
+	if err != nil || state.Level != domain.MaxCharacterLevel || state.SkillPoints != domain.MaxCharacterLevel-1 || state.Experience != 0 {
+		t.Fatalf("stored capped progress: %+v, %v", state, err)
+	}
+}
+
 func TestConsoleCommandsRequireTargetsAndMutateNamedPlayers(t *testing.T) {
 	handler, manager, characters, inventories, adminPlayer, userPlayer := testHandler(t)
 	mustJoin(t, manager, adminPlayer)

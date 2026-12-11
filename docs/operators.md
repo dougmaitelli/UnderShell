@@ -96,6 +96,12 @@ a violation, stop the server, back up the database, correct the reported
 progress row or inventory slot, and restart. The migration does not clamp
 stats or discard items.
 
+The maximum character level is 1,000. XP beyond the cap is discarded; `/lvl`
+rejects the whole grant if it would overshoot. If an imported or older save is
+above level 1,000, only that character's login is refused. Back up the database
+and review the reported character's progress before adjusting it; the server
+does not silently lower a saved level or remove skill points.
+
 The default runtime directory also contains `ssh_host_ed25519`, the SSH server
 identity presented to clients. Back up the database and host key. Replacing the
 host key causes returning clients to receive a host-identity warning.

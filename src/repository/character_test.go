@@ -223,6 +223,11 @@ func TestFailedCheckpointRollsBackLocation(t *testing.T) {
 	if err := characters.SaveCheckpoint(ctx, character.ID, before); err != nil {
 		t.Fatal(err)
 	}
+	oversized := before
+	oversized.Level = domain.MaxCharacterLevel + 1
+	if err := characters.SaveCheckpoint(ctx, character.ID, oversized); err == nil {
+		t.Fatal("saved an above-cap checkpoint")
+	}
 	if _, err := database.ORM().ExecContext(ctx, `CREATE TRIGGER reject_progress
 		BEFORE UPDATE ON character_progress BEGIN SELECT RAISE(ABORT, 'progress write failed'); END`); err != nil {
 		t.Fatal(err)

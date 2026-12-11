@@ -193,7 +193,7 @@ func (r *BunCharacterRepository) SaveCheckpoint(
 	id int64,
 	checkpoint domain.CharacterCheckpoint,
 ) error {
-	if checkpoint.Level < 1 || checkpoint.Experience < 0 || checkpoint.SkillPoints < 0 ||
+	if checkpoint.Level < 1 || checkpoint.Level > domain.MaxCharacterLevel || checkpoint.Experience < 0 || checkpoint.SkillPoints < 0 ||
 		checkpoint.Attack < 0 || checkpoint.Defense < 0 || checkpoint.Vitality < 0 {
 		return errors.New("invalid character progress")
 	}

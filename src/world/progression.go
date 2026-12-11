@@ -3,22 +3,23 @@ package world
 import (
 	"fmt"
 	"math"
+
+	"sshrpg/src/domain"
 )
 
 func (p *activePlayer) grantExperience(reward int64) {
-	sendEvent(p, Event{
-		Kind: EventProgression, Message: fmt.Sprintf("Gained %d XP", reward),
-	})
-	previousLevel := p.Level
-	grantExperience(&p.Player, reward)
-	for level := previousLevel + 1; level <= p.Level; level++ {
-		sendEvent(p, Event{
-			Kind: EventProgression, Message: fmt.Sprintf("Level up! Reached level %d", level),
-		})
-		sendEvent(p, Event{
-			Kind: EventProgression, Message: "Gained 1 skill point",
-		})
+	if p.Level == domain.MaxCharacterLevel {
+		return
 	}
+	level, points := p.Level, p.SkillPoints
+	grantExperience(&p.Player, reward)
+	var message string
+	if p.Level != level {
+		message = fmt.Sprintf("Level up! Reached level %d (+%d SP)", p.Level, p.SkillPoints-points)
+	} else {
+		message = fmt.Sprintf("Gained %d XP", reward)
+	}
+	sendEvent(p, Event{Kind: EventProgression, Message: message})
 }
 
 func (p *activePlayer) spendSkillPoint(skill string) bool {
@@ -41,58 +42,35 @@ func (p *activePlayer) spendSkillPoint(skill string) bool {
 	return true
 }
 
-func (p *activePlayer) grantLevels(levels int) {
-	if levels <= 0 {
-		return
-	}
-	if p.Level < 1 {
-		p.Level = 1
-	}
-	if levels > math.MaxInt-p.Level {
-		levels = math.MaxInt - p.Level
-	}
-	if levels > math.MaxInt-p.SkillPoints {
-		levels = math.MaxInt - p.SkillPoints
-	}
+// gainLevels is called only with levels that fit below or at the cap.
+func (p *Player) gainLevels(levels int) {
 	p.Level += levels
-	p.SkillPoints += levels
+	p.SkillPoints += min(levels, math.MaxInt-p.SkillPoints)
+	if p.Level == domain.MaxCharacterLevel {
+		p.Experience = 0
+	}
 }
 
-// ExperienceToNextLevel returns the XP required to advance from level to level+1.
-// The quadratic requirement is 100*level² and saturates only at integer capacity.
+// ExperienceToNextLevel returns the quadratic XP requirement, or zero at the cap.
 func ExperienceToNextLevel(level int) int64 {
-	const maxExperience = int64(1<<63 - 1)
-	if level < 1 {
-		level = 1
+	if level >= domain.MaxCharacterLevel {
+		return 0
 	}
-	const largestSafeLevel = 303700049
-	if level > largestSafeLevel {
-		return maxExperience
-	}
-	value := int64(level)
+	value := int64(max(level, 1))
 	return 100 * value * value
 }
 
 func grantExperience(player *Player, reward int64) {
-	const maxExperience = int64(1<<63 - 1)
-	if reward <= 0 {
+	if reward <= 0 || player.Level >= domain.MaxCharacterLevel {
 		return
 	}
-	if player.Level < 1 {
-		player.Level = 1
-	}
-	if reward > maxExperience-player.Experience {
-		player.Experience = maxExperience
-	} else {
-		player.Experience += reward
-	}
-	for {
+	player.Experience += min(reward, math.MaxInt64-player.Experience)
+	for player.Level < domain.MaxCharacterLevel {
 		requirement := ExperienceToNextLevel(player.Level)
 		if player.Experience < requirement {
 			return
 		}
 		player.Experience -= requirement
-		player.Level++
-		player.SkillPoints++
+		player.gainLevels(1)
 	}
 }

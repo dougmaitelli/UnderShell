@@ -181,10 +181,12 @@ func (renderer *GameRenderer) Render(state ViewState) string {
 	}
 	sort.Strings(nearby)
 
-	progression := fmt.Sprintf(
-		"Lv %d • XP %d/%d", self.Level, self.Experience,
-		world.ExperienceToNextLevel(self.Level),
-	)
+	progression := fmt.Sprintf("Lv %d", self.Level)
+	if required := world.ExperienceToNextLevel(self.Level); required == 0 {
+		progression += " • MAX"
+	} else {
+		progression += fmt.Sprintf(" • XP %d/%d", self.Experience, required)
+	}
 	if self.SkillPoints > 0 {
 		progression += fmt.Sprintf(" • SP %d", self.SkillPoints)
 	}

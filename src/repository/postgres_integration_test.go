@@ -42,12 +42,12 @@ func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
 		if loaded != checkpoint {
 			t.Fatalf("checkpoint after purchase = %+v, want %+v", loaded, checkpoint)
 		}
-		gold, err := characterGold(ctx, database.ORM(), character.ID)
+		state, err := NewInventoryRepository(database.ORM()).LoadEconomy(ctx, character.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if gold != domain.DefaultStartingGold-7 {
-			t.Fatalf("gold after checkpoint = %d, want %d", gold, domain.DefaultStartingGold-7)
+		if state.Gold != domain.DefaultStartingGold-7 || state.Revision != 1 {
+			t.Fatalf("economy after checkpoint and purchase = %+v", state)
 		}
 	})
 
@@ -62,27 +62,23 @@ func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		slot := inventory.Items[0].Slot
+		slot := inventory.Inventory.Items[0].Slot
 		shops := NewShopRepository(database.ORM())
 		runConcurrently(t, sales, func() error {
 			_, err := shops.SellItem(ctx, character.ID, slot, "slime_gel", 3)
 			return err
 		})
 
-		stored, err := inventories.FindOrCreate(ctx, character.ID)
+		stored, err := inventories.LoadEconomy(ctx, character.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(stored.Items) != 0 {
-			t.Fatalf("concurrent sales left inventory: %#v", stored.Items)
-		}
-		gold, err := characterGold(ctx, database.ORM(), character.ID)
-		if err != nil {
-			t.Fatal(err)
+		if len(stored.Inventory.Items) != 0 {
+			t.Fatalf("concurrent sales left inventory: %#v", stored.Inventory.Items)
 		}
 		wantGold := domain.DefaultStartingGold + sales*3
-		if gold != wantGold {
-			t.Fatalf("gold = %d, want %d", gold, wantGold)
+		if stored.Gold != wantGold || stored.Revision != sales+1 {
+			t.Fatalf("economy after competing sales = %+v", stored)
 		}
 	})
 
@@ -94,7 +90,7 @@ func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		slot := inventory.Items[0].Slot
+		slot := inventory.Inventory.Items[0].Slot
 		var used atomic.Int32
 		runConcurrently(t, 12, func() error {
 			_, err := inventories.ConsumeItem(ctx, character.ID, slot, "health_potion")
@@ -130,7 +126,7 @@ func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		slot := inventory.Items[0].Slot
+		slot := inventory.Inventory.Items[0].Slot
 		var next atomic.Int32
 		runConcurrently(t, 3*n, func() error {
 			switch next.Add(1) % 3 {
@@ -145,19 +141,15 @@ func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
 				return err
 			}
 		})
-		stored, err := inventories.FindOrCreate(ctx, character.ID)
+		stored, err := inventories.LoadEconomy(ctx, character.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(stored.Items) != 1 || stored.Items[0].ItemKey != key || stored.Items[0].Quantity != n {
-			t.Fatalf("expected %d potions after grants, sales and uses; got %+v", n, stored.Items)
+		if len(stored.Inventory.Items) != 1 || stored.Inventory.Items[0].ItemKey != key || stored.Inventory.Items[0].Quantity != n {
+			t.Fatalf("expected %d potions after grants, sales and uses; got %+v", n, stored.Inventory.Items)
 		}
-		gold, err := characterGold(ctx, database.ORM(), character.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := domain.DefaultStartingGold + n*price; gold != want {
-			t.Fatalf("gold after %d sales = %d, want %d", n, gold, want)
+		if want := domain.DefaultStartingGold + n*price; stored.Gold != want || stored.Revision != 1+3*n {
+			t.Fatalf("economy after overlapping mutations = %+v", stored)
 		}
 	})
 
@@ -200,12 +192,12 @@ func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
 		if completed.Load() != 1 {
 			t.Fatalf("successful completion claims = %d, want 1", completed.Load())
 		}
-		gold, err := characterGold(ctx, database.ORM(), character.ID)
+		state, err := inventories.LoadEconomy(ctx, character.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if gold != domain.DefaultStartingGold+40 {
-			t.Fatalf("quest reward gold = %d", gold)
+		if state.Gold != domain.DefaultStartingGold+40 || state.Revision != 3 {
+			t.Fatalf("economy after competing quest completions = %+v", state)
 		}
 	})
 

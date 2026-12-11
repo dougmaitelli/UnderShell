@@ -32,12 +32,13 @@ type gameModel struct {
 	log          *slog.Logger
 	identity     Identity
 
-	phase     phase
-	input     textinput.Model
-	message   string
-	creating  bool
-	character *domain.Character
-	inventory *domain.Inventory
+	phase           phase
+	input           textinput.Model
+	message         string
+	creating        bool
+	character       *domain.Character
+	inventory       *domain.Inventory
+	economyRevision int64
 
 	connection    worldConnection
 	movement      movementState
@@ -59,7 +60,6 @@ type gameModel struct {
 
 type characterCreatedMsg struct {
 	character *domain.Character
-	inventory *domain.Inventory
 	err       error
 }
 
@@ -94,9 +94,8 @@ type walkAnimationDoneMsg struct{ generation uint64 }
 type attackAnimationMsg struct{ frame int }
 type attackResultMsg struct{ result world.AttackResult }
 type pickupResultMsg struct {
-	inventory *domain.Inventory
-	itemName  string
-	err       error
+	itemName string
+	err      error
 }
 type skillSpentMsg struct{}
 type eventExpiredMsg struct{ id uint64 }
@@ -105,10 +104,7 @@ type adminCommandMsg struct {
 	message string
 	err     error
 }
-type inventoryReloadedMsg struct {
-	inventory *domain.Inventory
-	err       error
-}
+type economyMsg struct{ state *domain.Economy }
 
 func newGameModel(
 	repositories Repositories,
@@ -147,7 +143,8 @@ func newGameModel(
 		world:        worldManager, log: log, identity: identity,
 		phase: currentPhase, input: input,
 		character: char, inventory: inventory,
-		width: 80, height: 24,
+		economyRevision: -1,
+		width:           80, height: 24,
 		movement:    newMovementState(),
 		chat:        newChatPanelState(),
 		quests:      questState,
@@ -226,16 +223,15 @@ func (m *gameModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.message = "Could not add that item to your inventory."
 			if errors.Is(msg.err, domain.ErrPickupUncertain) {
-				m.message = "Pickup awaiting confirmation. Reconnect to refresh your inventory."
+				m.message = "Pickup awaiting database confirmation."
 				return m, m.addEvent(EventView{Kind: world.EventPickup, Message: m.message})
 			}
 			return m, nil
 		}
-		if msg.inventory == nil {
+		if msg.itemName == "" {
 			m.reuseLastView()
 			return m, nil
 		}
-		m.inventory = msg.inventory
 		m.message = "Picked up " + msg.itemName + "."
 		return m, m.addEvent(EventView{
 			Kind: world.EventPickup, Message: "Picked up " + msg.itemName,
@@ -261,14 +257,6 @@ func (m *gameModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 						return m, tea.Quit
 					}
 					m.character = existing
-					inventory, inventoryErr := m.repositories.Inventories.FindOrCreate(
-						ctx, existing.ID,
-					)
-					if inventoryErr != nil {
-						m.message = inventoryErr.Error()
-						return m, nil
-					}
-					m.inventory = inventory
 					m.phase = phaseJoining
 					return m, m.joinWorld()
 				}
@@ -277,7 +265,6 @@ func (m *gameModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.character = msg.character
-		m.inventory = msg.inventory
 		m.phase = phaseJoining
 		m.input.Blur()
 		return m, m.joinWorld()
@@ -297,18 +284,19 @@ func (m *gameModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.message = msg.message
 		return m, nil
-	case inventoryReloadedMsg:
-		if msg.err != nil {
-			m.log.Error(
-				"reload inventory after admin command",
-				"character_id", m.character.ID,
-				"error", msg.err,
-			)
-			m.message = "Could not refresh your inventory."
-			return m, nil
+	case economyMsg:
+		if msg.state == nil {
+			m.reuseLastView()
+			return m, nil // The session's kick/close messages handle teardown.
 		}
-		m.inventory = msg.inventory
-		return m, nil
+		if msg.state.Revision > m.economyRevision {
+			m.inventory = msg.state.Inventory
+			m.character.Gold = msg.state.Gold
+			m.quests.setProgress(msg.state.Quests)
+			m.economyRevision = msg.state.Revision
+			m.phase = phasePlaying
+		}
+		return m, waitForEconomy(m.connection.session.Economy)
 	case shopTradeMsg:
 		return m.updateShopTrade(msg)
 	case questInteractionMsg:

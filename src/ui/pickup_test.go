@@ -19,7 +19,7 @@ type losePickupAck struct {
 	disconnect func()
 }
 
-func (r losePickupAck) StorePickup(ctx context.Context, id int64, receipt, key string, stack int) (*domain.Inventory, error) {
+func (r losePickupAck) StorePickup(ctx context.Context, id int64, receipt, key string, stack int) (*domain.Economy, error) {
 	inventory, err := r.InventoryRepository.StorePickup(ctx, id, receipt, key, stack)
 	if err == nil {
 		r.disconnect()
@@ -57,7 +57,7 @@ func TestInterruptedPickupSurvivesDiscardedCommandResults(t *testing.T) {
 	join := func() *gameModel {
 		t.Helper()
 		player := world.Player{ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1}
-		session, err := manager.JoinContext(t.Context(), player)
+		session, err := manager.JoinEconomy(t.Context(), player, inventories.LoadEconomy)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,12 +81,13 @@ func TestInterruptedPickupSurvivesDiscardedCommandResults(t *testing.T) {
 	second := join()
 	second.repositories.Inventories = losePickupAck{inventories, second.cancel}
 	result := second.pickup()().(pickupResultMsg)
-	if result.err != nil || result.inventory == nil || len(result.inventory.Items) != 1 || result.inventory.Items[0].Quantity != 1 {
+	state := <-second.connection.session.Economy
+	if result.err != nil || len(state.Inventory.Items) != 1 || state.Inventory.Items[0].Quantity != 1 {
 		t.Fatalf("lost acknowledgment was not reconciled: %+v", result)
 	}
 	// Discard the result. A new terminal cannot claim the credited drop again.
 	third := join()
-	if retry := third.pickup()().(pickupResultMsg); retry.err != nil || retry.inventory != nil {
+	if retry := third.pickup()().(pickupResultMsg); retry.err != nil || retry.itemName != "" {
 		t.Fatalf("credited drop was still claimable: %+v", retry)
 	}
 	stored, err := inventories.FindOrCreate(t.Context(), 1)

@@ -35,7 +35,7 @@ func testPickupReceipts(t *testing.T, source, limit string) {
 	r := NewInventoryRepository(db)
 	for range 2 {
 		inv, err := r.StorePickup(ctx, 1, "credit", "gem", 8)
-		if err != nil || len(inv.Items) != 1 || inv.Items[0].Quantity != 1 {
+		if err != nil || inv.Revision != 1 || len(inv.Inventory.Items) != 1 || inv.Inventory.Items[0].Quantity != 1 {
 			t.Fatalf("replayed store: inventory=%+v err=%v", inv, err)
 		}
 		if ok, err := r.ResolvePickup(ctx, "credit"); err != nil || !ok {
@@ -83,7 +83,9 @@ func testPickupReceipts(t *testing.T, source, limit string) {
 			if _, err := tx.ExecContext(ctx, insertPickupReceipt, outcome, true); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := addItems(ctx, tx, 1, "gem", 8, 1); err != nil {
+			if _, err := applyEconomyChange(ctx, tx, 1, func(tx bun.Tx) (bool, error) {
+				return true, addItems(ctx, tx, 1, "gem", 8, 1)
+			}); err != nil {
 				t.Fatal(err)
 			}
 			if ok, err := resolver.ResolvePickup(ctx, outcome); err == nil {
@@ -103,8 +105,8 @@ func testPickupReceipts(t *testing.T, source, limit string) {
 			}
 		})
 	}
-	inv, err := r.FindOrCreate(ctx, 1)
-	if err != nil || len(inv.Items) != 1 || inv.Items[0].Quantity != 2 {
+	inv, err := r.LoadEconomy(ctx, 1)
+	if err != nil || inv.Revision != 2 || len(inv.Inventory.Items) != 1 || inv.Inventory.Items[0].Quantity != 2 {
 		t.Fatalf("final inventory=%+v err=%v", inv, err)
 	}
 }
@@ -145,17 +147,23 @@ func TestPickupLostCommitAcknowledgment(t *testing.T) {
 	closeDatabase(t, database)
 	faulty := bun.NewDB(sql.OpenDB(lostAckConnector{path}), sqlitedialect.New())
 	closeDatabase(t, faulty)
-	inv, err := NewInventoryRepository(faulty).StorePickup(ctx, 1, "lost", "gem", 8)
-	if !errors.Is(err, domain.ErrPickupUncertain) || !errors.Is(err, io.ErrUnexpectedEOF) || inv == nil || len(inv.Items) != 1 || inv.Items[0].Quantity != 1 {
-		t.Fatalf("lost commit acknowledgment returned %+v, %v", inv, err)
+	pending, err := NewInventoryRepository(faulty).StorePickup(ctx, 1, "lost", "gem", 8)
+	if !errors.Is(err, domain.ErrPickupUncertain) || !errors.Is(err, io.ErrUnexpectedEOF) || pending == nil ||
+		pending.Revision != 1 || pending.Gold != domain.DefaultStartingGold || len(pending.Inventory.Items) != 1 || pending.Inventory.Items[0].Quantity != 1 {
+		t.Fatalf("lost commit acknowledgment returned %+v, %v", pending, err)
 	}
 	r := NewInventoryRepository(database.ORM())
+	bought, err := NewShopRepository(database.ORM()).BuyItem(ctx, 1, "gem", 8, 7)
+	if err != nil || bought.Revision != pending.Revision+1 {
+		t.Fatalf("purchase during reconciliation: %+v, %v", bought, err)
+	}
 	if ok, err := r.ResolvePickup(ctx, "lost"); err != nil || !ok {
 		t.Fatalf("resolve lost acknowledgment: %v, %v", ok, err)
 	}
-	inv, err = r.StorePickup(ctx, 1, "lost", "gem", 8)
-	if err != nil || len(inv.Items) != 1 || inv.Items[0].Quantity != 1 {
-		t.Fatalf("lost acknowledgment replay: inventory=%+v err=%v", inv, err)
+	replayed, err := r.StorePickup(ctx, 1, "lost", "gem", 8)
+	if err != nil || replayed.Revision != bought.Revision || replayed.Gold != domain.DefaultStartingGold-7 ||
+		len(replayed.Inventory.Items) != 1 || replayed.Inventory.Items[0].Quantity != 2 {
+		t.Fatalf("lost acknowledgment replay: economy=%+v err=%v", replayed, err)
 	}
 }
 
@@ -185,5 +193,9 @@ func TestPickupCommitConstraintRollback(t *testing.T) {
 	}
 	if ok, err := r.ResolvePickup(ctx, "rejected"); err != nil || ok {
 		t.Fatalf("resolved rejected commit: %v, %v", ok, err)
+	}
+	state, err := r.LoadEconomy(ctx, 1)
+	if err != nil || state.Revision != 0 || len(state.Inventory.Items) != 0 {
+		t.Fatalf("rolled-back pickup advanced economy: %+v, %v", state, err)
 	}
 }

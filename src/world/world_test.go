@@ -393,7 +393,14 @@ func TestHealthConsumableRestoresHealthWithoutExceedingMaximum(t *testing.T) {
 }
 
 func TestEquipmentStatsAffectCombatAndMaximumHealth(t *testing.T) {
-	manager := New(testAreas(t), nil, nil, nil)
+	items, err := item.NewItems([]item.Definition{{
+		ID: "armor", Name: "Armor", Type: item.TypeEquipment, EquipmentSlot: item.SlotArmor,
+		Stats: item.EquipmentStats{Attack: 3, Defense: 2, Vitality: 1}, MaxStack: 1,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := New(testAreas(t), items, nil, nil)
 	defer closeTestWorld(t, manager)
 	session := joinTestPlayer(t, manager, Player{
 		ID: 1, Name: "Aria", AreaID: "meadow", X: 1, Y: 1,
@@ -401,10 +408,16 @@ func TestEquipmentStatsAffectCombatAndMaximumHealth(t *testing.T) {
 	})
 	receiveSnapshot(t, session.Updates)
 
-	equipped := manager.UpdateEquipment(
-		1, session.Token,
-		item.EquipmentStats{Attack: 3, Defense: 2, Vitality: 1},
-	)
+	worn := &domain.Economy{Revision: 2, Inventory: &domain.Inventory{
+		CharacterID: 1,
+		Items: []domain.InventoryItem{
+			{Slot: 1, ItemKey: "armor", Quantity: 1}, // Owned, not equipped.
+			{Slot: 5, ItemKey: "armor", Quantity: 1},
+		},
+		Equipment: []domain.EquippedItem{{EquipmentSlot: "armor", InventorySlot: 5}},
+	}}
+	manager.PublishEconomy(1, worn)
+	equipped := receiveSnapshot(t, session.Updates).Players[0]
 	if equipped.Attack != 2 ||
 		equipped.Defense != 1 ||
 		equipped.Vitality != 1 {
@@ -417,13 +430,6 @@ func TestEquipmentStatsAffectCombatAndMaximumHealth(t *testing.T) {
 		equipped.Health != 20 {
 		t.Fatalf("equipped player = %#v", equipped)
 	}
-	snapshot := receiveSnapshot(t, session.Updates)
-	if snapshot.Players[0].EquipmentStats != equipped.EquipmentStats {
-		t.Fatalf(
-			"broadcast equipment stats = %#v",
-			snapshot.Players[0].EquipmentStats,
-		)
-	}
 	active := &activePlayer{Player: equipped}
 	if damage := active.attackDamage(); damage != 6 {
 		t.Fatalf("equipped attack damage = %d, want 6", damage)
@@ -432,12 +438,24 @@ func TestEquipmentStatsAffectCombatAndMaximumHealth(t *testing.T) {
 		t.Fatalf("damage through equipped defense = %d, want 2", damage)
 	}
 
-	unequipped := manager.UpdateEquipment(
-		1, session.Token, item.EquipmentStats{},
-	)
+	removed := &domain.Economy{Revision: 3, Inventory: &domain.Inventory{CharacterID: 1}}
+	manager.PublishEconomy(1, removed)
+	manager.PublishEconomy(1, worn) // An older command completed last.
+	unequipped := receiveSnapshot(t, session.Updates).Players[0]
 	if unequipped.MaxHealth != 15 || unequipped.Health != 15 {
 		t.Fatalf("unequipped health = %#v", unequipped)
 	}
+	assertEconomy(t, session, removed)
+
+	// Logging in with equipment already worn must use its vitality on the
+	// very first frame, not wait for another inventory mutation.
+	restored := &domain.Economy{Revision: 4, Inventory: worn.Inventory}
+	replacement := joinWithEconomy(t, manager, Player{ID: 1, Name: "Aria", Vitality: 1}, restored)
+	p := receiveSnapshot(t, replacement.Updates).Players[0]
+	if p.EquipmentStats != equipped.EquipmentStats || p.Health != 20 || p.MaxHealth != 20 {
+		t.Fatalf("initial combat state after rejoining equipped = %+v", p)
+	}
+	assertEconomy(t, replacement, restored)
 }
 
 func TestEnemiesSpawnToCapAndRespawnInsideTheirArea(t *testing.T) {

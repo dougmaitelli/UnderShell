@@ -41,14 +41,12 @@ type InventoryView struct {
 }
 
 type inventoryEquipmentMsg struct {
-	inventory *domain.Inventory
-	itemName  string
-	equipped  bool
-	err       error
+	itemName string
+	equipped bool
+	err      error
 }
 
 type inventoryConsumableMsg struct {
-	inventory      *domain.Inventory
 	healthRestored int
 	itemName       string
 	notApplicable  bool
@@ -115,33 +113,6 @@ func (m *gameModel) inventoryView() InventoryView {
 		definitions = m.world.Items()
 	}
 	return m.inventoryMenu.view(m.inventory, definitions)
-}
-
-func (m *gameModel) equipmentStats(
-	inventory *domain.Inventory,
-) item.EquipmentStats {
-	stats := item.EquipmentStats{}
-	if inventory == nil || m.world == nil || m.world.Items() == nil {
-		return stats
-	}
-	itemsBySlot := make(map[int]domain.InventoryItem, len(inventory.Items))
-	for _, owned := range inventory.Items {
-		itemsBySlot[owned.Slot] = owned
-	}
-	for _, equipped := range inventory.Equipment {
-		owned, ok := itemsBySlot[equipped.InventorySlot]
-		if !ok {
-			continue
-		}
-		definition, ok := m.world.Items().Item(owned.ItemKey)
-		if !ok || definition.Type != item.TypeEquipment {
-			continue
-		}
-		stats.Attack += definition.Stats.Attack
-		stats.Defense += definition.Stats.Defense
-		stats.Vitality += definition.Stats.Vitality
-	}
-	return stats
 }
 
 func (m *gameModel) updateInventoryInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -214,7 +185,7 @@ func (m *gameModel) useConsumable(selected InventoryItemView) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := m.databaseContext()
 		definition := selected.Definition
-		inventory, err := m.repositories.Inventories.ConsumeItem(
+		state, err := m.repositories.Inventories.ConsumeItem(
 			ctx, id,
 			selected.Item.Slot, selected.Item.ItemKey,
 		)
@@ -227,12 +198,13 @@ func (m *gameModel) useConsumable(selected InventoryItemView) tea.Cmd {
 				itemName: definition.Name, err: err,
 			}
 		}
+		m.world.PublishEconomy(id, state)
 		if m.ctx.Err() == nil {
 			result := m.world.UseConsumable(id, token, definition.ID)
 			if result.Applied {
 				return inventoryConsumableMsg{
-					inventory: inventory, healthRestored: result.HealthRestored,
-					itemName: definition.Name,
+					healthRestored: result.HealthRestored,
+					itemName:       definition.Name,
 				}
 			}
 		}
@@ -249,16 +221,16 @@ func (m *gameModel) useConsumable(selected InventoryItemView) tea.Cmd {
 				m.log.Error("restore unapplied consumable", "character_id", id, "item", definition.ID, "error", refundErr)
 			}
 			return inventoryConsumableMsg{
-				inventory: inventory,
-				itemName:  definition.Name,
+				itemName: definition.Name,
 				err: fmt.Errorf(
 					"restore unapplied consumable: %w",
 					refundErr,
 				),
 			}
 		}
+		m.world.PublishEconomy(id, refunded)
 		return inventoryConsumableMsg{
-			inventory: refunded, itemName: definition.Name,
+			itemName:      definition.Name,
 			notApplicable: true,
 		}
 	}
@@ -270,34 +242,28 @@ func (m *gameModel) toggleEquipment(selected InventoryItemView) tea.Cmd {
 		defer cancel()
 		definition := selected.Definition
 		var (
-			inventory *domain.Inventory
-			err       error
-			equipped  bool
+			state    *domain.Economy
+			err      error
+			equipped bool
 		)
 		if selected.Equipped {
-			inventory, err = m.repositories.Inventories.Unequip(
+			state, err = m.repositories.Inventories.Unequip(
 				ctx, m.character.ID,
 				string(definition.EquipmentSlot),
 			)
 		} else {
 			equipped = true
-			inventory, err = m.repositories.Inventories.Equip(
+			state, err = m.repositories.Inventories.Equip(
 				ctx, m.character.ID,
 				selected.Item.Slot, selected.Item.ItemKey,
 				string(definition.EquipmentSlot),
 			)
 		}
 		if err == nil {
-			player := m.world.UpdateEquipment(
-				m.character.ID, m.connection.session.Token,
-				m.equipmentStats(inventory),
-			)
-			if player.ID == 0 {
-				err = errors.New("world rejected equipment update")
-			}
+			m.world.PublishEconomy(m.character.ID, state)
 		}
 		return inventoryEquipmentMsg{
-			inventory: inventory, itemName: definition.Name,
+			itemName: definition.Name,
 			equipped: equipped, err: err,
 		}
 	}
@@ -307,9 +273,6 @@ func (m *gameModel) updateInventoryEquipment(
 	msg inventoryEquipmentMsg,
 ) (tea.Model, tea.Cmd) {
 	m.inventoryMenu.inFlight = false
-	if msg.inventory != nil {
-		m.inventory = msg.inventory
-	}
 	if msg.err != nil {
 		if errors.Is(msg.err, repository.ErrItemNotOwned) {
 			m.inventoryMenu.message = "That item is no longer available."
@@ -337,9 +300,6 @@ func (m *gameModel) updateInventoryConsumable(
 	msg inventoryConsumableMsg,
 ) (tea.Model, tea.Cmd) {
 	m.inventoryMenu.inFlight = false
-	if msg.inventory != nil {
-		m.inventory = msg.inventory
-	}
 	if msg.err != nil {
 		if errors.Is(msg.err, repository.ErrItemNotOwned) {
 			m.inventoryMenu.message = "That item is no longer available."

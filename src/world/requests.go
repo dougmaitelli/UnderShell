@@ -8,6 +8,7 @@ import (
 type joinRequest struct {
 	player Player
 	save   *characterSave
+	state  *domain.Economy
 	reply  chan Session
 }
 
@@ -54,11 +55,10 @@ type useConsumableRequest struct {
 	reply      chan ConsumableResult
 }
 
-type updateEquipmentRequest struct {
+type publishEconomyRequest struct {
 	id    int64
-	token string
-	stats item.EquipmentStats
-	reply chan Player
+	state *domain.Economy
+	reply chan struct{}
 }
 
 type spendSkillRequest struct {
@@ -131,10 +131,9 @@ type adminTeleportPlayerRequest struct {
 }
 
 type adminNotifyRequest struct {
-	id               int64
-	message          string
-	inventoryChanged bool
-	reply            chan bool
+	id      int64
+	message string
+	reply   chan bool
 }
 
 type adminSetRoleRequest struct {

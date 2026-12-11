@@ -35,11 +35,11 @@ func (r *BunInventoryRepository) ResolvePickup(ctx context.Context, receipt stri
 	return readPickupReceipt(ctx, r.db, receipt)
 }
 
-func (r *BunInventoryRepository) StorePickup(ctx context.Context, characterID int64, receipt, itemKey string, maxStack int) (*domain.Inventory, error) {
+func (r *BunInventoryRepository) StorePickup(ctx context.Context, characterID int64, receipt, itemKey string, maxStack int) (*domain.Economy, error) {
 	if maxStack < 1 {
 		return nil, errors.New("max stack must be at least 1")
 	}
-	var inventory *domain.Inventory
+	var snapshot *domain.Economy
 	err := runEconomicTransaction(ctx, r.db, "store pickup", func(tx bun.Tx) error {
 		result, err := tx.ExecContext(ctx, insertPickupReceipt, receipt, true)
 		if err != nil {
@@ -57,20 +57,23 @@ func (r *BunInventoryRepository) StorePickup(ctx context.Context, characterID in
 			if !credited {
 				return errors.New("pickup receipt already canceled")
 			}
-			inventory, err = NewInventoryRepository(tx).FindOrCreate(ctx, characterID)
-			return err
 		}
-		inventory, err = addItems(ctx, tx, characterID, itemKey, maxStack, 1)
+		snapshot, err = applyEconomyChange(ctx, tx, characterID, func(tx bun.Tx) (bool, error) {
+			if n == 0 {
+				return false, nil
+			}
+			return true, addItems(ctx, tx, characterID, itemKey, maxStack, 1)
+		})
 		return err
 	})
 	if err != nil {
 		var commitErr *transactionCommitError
 		if errors.As(err, &commitErr) && !knownCommitRollback(commitErr.err) {
-			return inventory, fmt.Errorf("%w: %w", domain.ErrPickupUncertain, err)
+			return snapshot, fmt.Errorf("%w: %w", domain.ErrPickupUncertain, err)
 		}
 		return nil, err
 	}
-	return inventory, nil
+	return snapshot, nil
 }
 
 func knownCommitRollback(err error) bool {

@@ -17,14 +17,9 @@ var (
 	ErrItemEquipped     = errors.New("equipped items cannot be sold")
 )
 
-type TradeResult struct {
-	Inventory *domain.Inventory
-	Gold      int
-}
-
 type ShopRepository interface {
-	BuyItem(context.Context, int64, string, int, int) (TradeResult, error)
-	SellItem(context.Context, int64, int, string, int) (TradeResult, error)
+	BuyItem(context.Context, int64, string, int, int) (*domain.Economy, error)
+	SellItem(context.Context, int64, int, string, int) (*domain.Economy, error)
 }
 
 type BunShopRepository struct {
@@ -35,157 +30,64 @@ func NewShopRepository(db bun.IDB) *BunShopRepository {
 	return &BunShopRepository{db: db}
 }
 
-func (r *BunShopRepository) BuyItem(
-	ctx context.Context,
-	characterID int64,
-	itemKey string,
-	maxStack int,
-	price int,
-) (TradeResult, error) {
+func (r *BunShopRepository) BuyItem(ctx context.Context, characterID int64, itemKey string, maxStack, price int) (*domain.Economy, error) {
 	if price < 1 {
-		return TradeResult{}, errors.New("buy price must be positive")
+		return nil, errors.New("buy price must be positive")
 	}
-	var trade TradeResult
-	err := runEconomicTransaction(ctx, r.db, "shop purchase", func(tx bun.Tx) error {
-		if err := lockInventory(ctx, tx, characterID); err != nil {
-			return err
+	if maxStack < 1 {
+		return nil, errors.New("max stack must be at least 1")
+	}
+	return changeEconomy(ctx, r.db, characterID, "shop purchase", func(tx bun.Tx) (bool, error) {
+		if err := changeGold(ctx, tx, characterID, -price); err != nil {
+			return false, err
 		}
-		if err := ensureCharacterProgress(ctx, tx, characterID); err != nil {
-			return err
-		}
-		if err := lockCharacterProgress(ctx, tx, characterID); err != nil {
-			return err
-		}
-		result, err := tx.NewUpdate().
-			Model((*entity.CharacterProgress)(nil)).
-			Set("gold = gold - ?", price).
-			Where("character_id = ?", characterID).
-			Where("gold >= ?", price).
-			Exec(ctx)
-		if err != nil {
-			return fmt.Errorf("spend gold: %w", err)
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("read spent gold count: %w", err)
-		}
-		if affected == 0 {
-			return ErrInsufficientGold
-		}
-		inventory, err := addItems(ctx, tx, characterID, itemKey, maxStack, 1)
-		if err != nil {
-			return err
-		}
-		gold, err := characterGold(ctx, tx, characterID)
-		if err != nil {
-			return err
-		}
-		trade = TradeResult{Inventory: inventory, Gold: gold}
-		return nil
+		return true, addItems(ctx, tx, characterID, itemKey, maxStack, 1)
 	})
-	if err != nil {
-		return TradeResult{}, err
-	}
-	return trade, nil
 }
 
-func (r *BunShopRepository) SellItem(
-	ctx context.Context,
-	characterID int64,
-	slot int,
-	itemKey string,
-	price int,
-) (TradeResult, error) {
+func (r *BunShopRepository) SellItem(ctx context.Context, characterID int64, slot int, itemKey string, price int) (*domain.Economy, error) {
 	if price < 1 {
-		return TradeResult{}, errors.New("sell price must be positive")
+		return nil, errors.New("sell price must be positive")
 	}
-	var trade TradeResult
-	err := runEconomicTransaction(ctx, r.db, "shop sale", func(tx bun.Tx) error {
-		if err := lockInventory(ctx, tx, characterID); err != nil {
-			return err
-		}
+	return changeEconomy(ctx, r.db, characterID, "shop sale", func(tx bun.Tx) (bool, error) {
 		stack, err := lockOwnedStack(ctx, tx, characterID, slot, itemKey)
 		if err != nil {
-			return err
+			return false, err
 		}
-		var equippedCount int
-		if err := tx.NewSelect().
-			Model((*entity.CharacterEquipment)(nil)).
-			ColumnExpr("COUNT(*)").
-			Where("character_id = ?", characterID).
-			Where("inventory_slot = ?", slot).
-			Scan(ctx, &equippedCount); err != nil {
-			return fmt.Errorf("check sold equipment: %w", err)
+		equipped, err := tx.NewSelect().Model((*entity.CharacterEquipment)(nil)).
+			Where("character_id = ? AND inventory_slot = ?", characterID, slot).Exists(ctx)
+		if err != nil {
+			return false, fmt.Errorf("check sold equipment: %w", err)
 		}
-		if equippedCount > 0 {
-			return ErrItemEquipped
+		if equipped {
+			return false, ErrItemEquipped
 		}
 		if err := removeStackUnits(ctx, tx, stack, 1); err != nil {
-			return err
+			return false, err
 		}
-		if err := ensureCharacterProgress(ctx, tx, characterID); err != nil {
-			return err
-		}
-		if err := lockCharacterProgress(ctx, tx, characterID); err != nil {
-			return err
-		}
-		result, err := tx.NewUpdate().
-			Model((*entity.CharacterProgress)(nil)).
-			Set("gold = gold + ?", price).
-			Where("character_id = ?", characterID).
-			Exec(ctx)
-		if err != nil {
-			return fmt.Errorf("add sale gold: %w", err)
-		}
-		if err := requireOneRow(result, "add sale gold"); err != nil {
-			return err
-		}
-		inventory, err := (&BunInventoryRepository{db: tx}).FindOrCreate(ctx, characterID)
-		if err != nil {
-			return err
-		}
-		gold, err := characterGold(ctx, tx, characterID)
-		if err != nil {
-			return err
-		}
-		trade = TradeResult{Inventory: inventory, Gold: gold}
-		return nil
+		return true, changeGold(ctx, tx, characterID, price)
 	})
-	if err != nil {
-		return TradeResult{}, err
-	}
-	return trade, nil
 }
 
-func lockCharacterProgress(ctx context.Context, db bun.IDB, characterID int64) error {
-	progress := new(entity.CharacterProgress)
-	if err := lockForUpdate(db.NewSelect().Model(progress).
-		Where("character_id = ?", characterID), db).Scan(ctx); err != nil {
-		return fmt.Errorf("lock character progress: %w", err)
-	}
-	return nil
-}
-
-func ensureCharacterProgress(ctx context.Context, db bun.IDB, characterID int64) error {
-	progress := &entity.CharacterProgress{
-		CharacterID: characterID,
-		Level:       1,
-		Gold:        domain.DefaultStartingGold,
-	}
-	if _, err := db.NewInsert().Model(progress).Ignore().Exec(ctx); err != nil {
+func changeGold(ctx context.Context, tx bun.Tx, characterID int64, delta int) error {
+	progress := &entity.CharacterProgress{CharacterID: characterID, Level: 1, Gold: domain.DefaultStartingGold}
+	if _, err := tx.NewInsert().Model(progress).Ignore().Exec(ctx); err != nil {
 		return fmt.Errorf("initialize character progress: %w", err)
 	}
-	return nil
-}
-
-func characterGold(ctx context.Context, db bun.IDB, characterID int64) (int, error) {
-	var gold int
-	if err := db.NewSelect().
-		Model((*entity.CharacterProgress)(nil)).
-		Column("gold").
-		Where("character_id = ?", characterID).
-		Scan(ctx, &gold); err != nil {
-		return 0, fmt.Errorf("load character gold: %w", err)
+	q := tx.NewUpdate().Model(progress).Set("gold = gold + ?", delta).WherePK()
+	if delta < 0 {
+		q = q.Where("gold >= ?", -delta)
 	}
-	return gold, nil
+	result, err := q.Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("update character gold: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read updated balance count: %w", err)
+	}
+	if n == 0 {
+		return ErrInsufficientGold
+	}
+	return nil
 }

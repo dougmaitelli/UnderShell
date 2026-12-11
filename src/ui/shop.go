@@ -56,7 +56,6 @@ type ShopView struct {
 }
 
 type shopTradeMsg struct {
-	result   repository.TradeResult
 	itemName string
 	buying   bool
 	err      error
@@ -234,8 +233,11 @@ func (m *gameModel) buyShopItem(stock npcconfig.ShopItem) tea.Cmd {
 			ctx, m.character.ID,
 			stock.Item.ID, stock.Item.MaxStack, stock.BuyPrice,
 		)
+		if err == nil {
+			m.world.PublishEconomy(m.character.ID, result)
+		}
 		return shopTradeMsg{
-			result: result, itemName: stock.Item.Name, buying: true, err: err,
+			itemName: stock.Item.Name, buying: true, err: err,
 		}
 	}
 }
@@ -248,7 +250,10 @@ func (m *gameModel) sellShopItem(entry shopSellEntry) tea.Cmd {
 			ctx, m.character.ID,
 			entry.Item.Slot, entry.Item.ItemKey, entry.SellPrice,
 		)
-		return shopTradeMsg{result: result, itemName: entry.Name, err: err}
+		if err == nil {
+			m.world.PublishEconomy(m.character.ID, result)
+		}
+		return shopTradeMsg{itemName: entry.Name, err: err}
 	}
 }
 
@@ -267,8 +272,6 @@ func (m *gameModel) updateShopTrade(msg shopTradeMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	m.inventory = msg.result.Inventory
-	m.character.Gold = msg.result.Gold
 	eventMessage := "Sold " + msg.itemName
 	if msg.buying {
 		m.shop.message = "Bought " + msg.itemName + "."

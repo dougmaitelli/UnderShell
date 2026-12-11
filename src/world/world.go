@@ -19,17 +19,18 @@ import (
 
 // Manager is the public facade for the serialized world runtime.
 type Manager struct {
-	areas     *Areas
-	items     *item.Items
-	enemies   *enemy.Enemies
-	quests    *quest.Quests
-	events    chan any
-	finished  chan pickupCompletion
-	done      chan struct{}
-	closeOnce sync.Once
-	runtime   sync.WaitGroup
-	saves     *checkpointQueue
-	closeErr  error
+	areas        *Areas
+	items        *item.Items
+	enemies      *enemy.Enemies
+	quests       *quest.Quests
+	events       chan any
+	finished     chan pickupCompletion
+	done         chan struct{}
+	closeOnce    sync.Once
+	runtime      sync.WaitGroup
+	saves        *checkpointQueue
+	closeErr     error
+	economyGates [64]chan struct{}
 }
 
 var ErrWorldClosed = errors.New("world is closed")
@@ -51,6 +52,9 @@ func NewPersistent(
 		areas: areas, items: items, enemies: enemies, quests: quests,
 		events: make(chan any), done: make(chan struct{}),
 		finished: make(chan pickupCompletion),
+	}
+	for i := range m.economyGates {
+		m.economyGates[i] = make(chan struct{}, 1)
 	}
 	if store != nil {
 		m.saves = newCheckpointQueue(store)
@@ -113,6 +117,10 @@ func request[T any](m *Manager, build func(chan T) any) (T, bool) {
 }
 
 func (m *Manager) JoinContext(ctx context.Context, player Player) (Session, error) {
+	return m.join(ctx, player, nil)
+}
+
+func (m *Manager) join(ctx context.Context, player Player, state *domain.Economy) (Session, error) {
 	var save *characterSave
 	if m.saves != nil {
 		var err error
@@ -125,7 +133,7 @@ func (m *Manager) JoinContext(ctx context.Context, player Player) (Session, erro
 	}
 	reply := make(chan Session, 1)
 	select {
-	case m.events <- joinRequest{player: player, save: save, reply: reply}:
+	case m.events <- joinRequest{player: player, save: save, state: state, reply: reply}:
 		// The world now owns the pin and releases it when membership ends.
 		return <-reply, nil
 	case <-ctx.Done():
@@ -266,17 +274,6 @@ func (m *Manager) UseConsumable(
 	return result
 }
 
-func (m *Manager) UpdateEquipment(
-	id int64,
-	token string,
-	stats item.EquipmentStats,
-) Player {
-	result, _ := request(m, func(reply chan Player) any {
-		return updateEquipmentRequest{id: id, token: token, stats: stats, reply: reply}
-	})
-	return result
-}
-
 func (m *Manager) SpendSkillPoint(id int64, token, skill string) Player {
 	result, _ := request(m, func(reply chan Player) any {
 		return spendSkillRequest{id: id, token: token, skill: skill, reply: reply}
@@ -371,9 +368,9 @@ func (m *Manager) TeleportToPlayer(name, destination string) (Player, error) {
 	return result.player, result.err
 }
 
-func (m *Manager) NotifyPlayer(id int64, message string, inventoryChanged bool) bool {
+func (m *Manager) NotifyPlayer(id int64, message string) bool {
 	result, _ := request(m, func(reply chan bool) any {
-		return adminNotifyRequest{id: id, message: message, inventoryChanged: inventoryChanged, reply: reply}
+		return adminNotifyRequest{id: id, message: message, reply: reply}
 	})
 	return result
 }

@@ -113,6 +113,8 @@ character key disconnects the older session.
 Reconnecting resumes the latest position and progression even if a save is
 still in flight. A normal server shutdown waits for accepted saves and reports
 an error if it cannot persist them.
+Inventory, gold, quest progress, and equipment bonuses follow the latest
+committed change, even if an older terminal finishes a command after reconnect.
 Disconnecting during login removes only that session, not a newer connection.
 If a pickup loses its database acknowledgment, the server checks the unique
 receipt written with the inventory credit. A credited item stays in inventory.

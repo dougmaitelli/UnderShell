@@ -45,8 +45,8 @@ func (m *gameModel) updateWorldJoined(msg worldJoinedMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	m.connection.session = msg.session
-	m.phase = phasePlaying
 	return m, tea.Batch(
+		waitForEconomy(msg.session.Economy),
 		waitForSnapshot(msg.session.Updates),
 		waitForWorldEvent(msg.session.Events),
 		waitForChatMessage(msg.session.Chats),
@@ -60,14 +60,10 @@ func (m *gameModel) updateWorldEvent(msg worldEventMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	expiry := m.addEvent(EventView{Kind: msg.event.Kind, Message: msg.event.Message})
-	commands := []tea.Cmd{
+	return m, tea.Batch(
 		expiry,
 		waitForWorldEvent(m.connection.session.Events),
-	}
-	if msg.event.InventoryChanged {
-		commands = append(commands, m.reloadInventory())
-	}
-	return m, tea.Batch(commands...)
+	)
 }
 
 func (m *gameModel) updateChatMessage(msg chatMessageMsg) (tea.Model, tea.Cmd) {

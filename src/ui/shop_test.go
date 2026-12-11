@@ -8,7 +8,6 @@ import (
 	"sshrpg/src/domain"
 	"sshrpg/src/item"
 	"sshrpg/src/npc"
-	"sshrpg/src/repository"
 	"sshrpg/src/world"
 )
 
@@ -89,7 +88,7 @@ func TestShopSellSelectionAfterInventoryRefresh(t *testing.T) {
 			}
 			press(tea.Key{Code: tea.KeyTab})
 			press(tea.Key{Code: tea.KeyDown})
-			m.Update(inventoryReloadedMsg{inventory: &domain.Inventory{Items: tc.updated}})
+			m.Update(economyMsg{state: &domain.Economy{Revision: 1, Inventory: &domain.Inventory{Items: tc.updated}}})
 			if selected := m.shopView().Selected; selected != tc.selected {
 				t.Fatalf("highlighted row = %d, want %d", selected, tc.selected)
 			}
@@ -114,12 +113,8 @@ func TestSuccessfulShopTradesAddEvents(t *testing.T) {
 		&domain.Character{ID: 1, Gold: 100},
 		&domain.Inventory{CharacterID: 1},
 	)
-	inventory := &domain.Inventory{CharacterID: 1}
 
 	_, command := model.updateShopTrade(shopTradeMsg{
-		result: repository.TradeResult{
-			Inventory: inventory, Gold: 90,
-		},
 		itemName: "Health Potion",
 		buying:   true,
 	})
@@ -135,9 +130,6 @@ func TestSuccessfulShopTradesAddEvents(t *testing.T) {
 
 	model.shop.tab = shopTabSell
 	_, command = model.updateShopTrade(shopTradeMsg{
-		result: repository.TradeResult{
-			Inventory: inventory, Gold: 95,
-		},
 		itemName: "Health Potion",
 	})
 	if command == nil {

@@ -13,7 +13,6 @@ import (
 	"github.com/charmbracelet/colorprofile"
 
 	"sshrpg/src/admin"
-	"sshrpg/src/domain"
 	"sshrpg/src/repository"
 	"sshrpg/src/world"
 )
@@ -97,37 +96,11 @@ func (r *Runner) Run(session ssh.Session, identity Identity) {
 		_, _ = io.WriteString(session, registrationRateLimitMessage+"\n")
 		return
 	}
-	var inventory *domain.Inventory
-	var quests []domain.CharacterQuest
-	if char != nil {
-		loadContext, cancelLoad = context.WithTimeout(
-			session.Context(), initialDatabaseOperationTimeout,
-		)
-		inventory, err = r.repositories.Inventories.FindOrCreate(loadContext, char.ID)
-		cancelLoad()
-		if err != nil {
-			r.log.Error("load inventory", "character_id", char.ID, "error", err)
-			_, _ = io.WriteString(session, "The game could not load your inventory. Please try again.\n")
-			return
-		}
-		loadContext, cancelLoad = context.WithTimeout(
-			session.Context(), initialDatabaseOperationTimeout,
-		)
-		quests, err = r.repositories.Quests.FindByCharacter(loadContext, char.ID)
-		cancelLoad()
-		if err != nil {
-			r.log.Error("load quests", "character_id", char.ID, "error", err)
-			_, _ = io.WriteString(session, "The game could not load your quests. Please try again.\n")
-			return
-		}
-	}
-
 	model := newGameModel(
-		r.repositories, r.world, r.log, identity, char, inventory,
+		r.repositories, r.world, r.log, identity, char, nil,
 		session.Context(),
 	)
 	model.admin = r.admin
-	model.quests.setProgress(quests)
 	initial := boundedWindowSize(pty.Window.Width, pty.Window.Height)
 	program := tea.NewProgram(
 		model,

@@ -46,6 +46,7 @@ func TestPostgreSQLEconomicMigration(t *testing.T) {
 	}
 	exec(`INSERT INTO character_progress (character_id, level, experience, skill_points, attack, defense, vitality, gold)
 		VALUES (42, 4, 17, 3, 5, 7, 2, -9)`)
+	exec(`INSERT INTO inventories (character_id, created_at) VALUES (42, 'before upgrade')`)
 	exec(`INSERT INTO inventory_items (character_id, slot, item_key, quantity) VALUES (42, 8, 'boots', 0)`)
 	exec(`INSERT INTO character_equipment (character_id, equipment_slot, inventory_slot) VALUES (42, 'feet', 8)`)
 	const checks = `SELECT count(*) FROM pg_catalog.pg_constraint WHERE contype = 'c'
@@ -75,11 +76,14 @@ func TestPostgreSQLEconomicMigration(t *testing.T) {
 		count(checks+" AND convalidated", 8)
 	}
 	upgrade()
+	count(`SELECT count(*) FROM inventories WHERE character_id=42 AND created_at='before upgrade' AND revision=0`, 1)
 	// The first attempt committed its DDL but crashed before recording its
 	// version. Its standard checks must be reused, just like inline checks
 	// already installed by the historical checked entity definitions.
-	exec(`DELETE FROM bun_migrations WHERE name = '202612100002'`)
+	exec(`UPDATE inventories SET revision=7 WHERE character_id=42`)
+	exec(`DELETE FROM bun_migrations WHERE name IN ('202612100002','202612100004')`)
 	upgrade()
+	count(`SELECT count(*) FROM inventories WHERE character_id=42 AND revision=7`, 1)
 	count(`SELECT count(*) FROM character_progress p JOIN inventory_items i USING (character_id)
 		JOIN character_equipment e ON e.character_id = i.character_id AND e.inventory_slot = i.slot
 		WHERE p.character_id = 42 AND p.level = 4 AND p.experience = 17 AND p.skill_points = 3

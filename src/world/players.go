@@ -20,10 +20,14 @@ type activePlayer struct {
 	chats    chan ChatMessage
 	kicked   chan string
 	nextMove time.Time
+
+	economy         chan *domain.Economy
+	economyRevision int64
 }
 
 type playerSystem struct {
 	areas     *Areas
+	items     *item.Items
 	live      map[int64]*activePlayer
 	byNameKey map[string]*activePlayer
 }
@@ -39,6 +43,7 @@ func (s *playerSystem) activeAreas() map[string]bool {
 func (s *playerSystem) join(
 	player Player,
 	save *characterSave,
+	state *domain.Economy,
 	chatHistory []ChatMessage,
 	snapshot func(string) Snapshot,
 ) Session {
@@ -50,18 +55,23 @@ func (s *playerSystem) join(
 	if save != nil {
 		save.restore(&player)
 	}
-	s.place(&player)
-	changedAreas[player.AreaID] = true
 	active := &activePlayer{
-		Player:  player,
-		nameKey: domain.CharacterNameKey(player.Name),
-		save:    save,
-		token:   newToken(),
-		updates: make(chan Snapshot, 1),
-		events:  make(chan Event, 32),
-		chats:   make(chan ChatMessage, 32),
-		kicked:  make(chan string, 1),
+		Player:          player,
+		nameKey:         domain.CharacterNameKey(player.Name),
+		save:            save,
+		token:           newToken(),
+		updates:         make(chan Snapshot, 1),
+		events:          make(chan Event, 32),
+		chats:           make(chan ChatMessage, 32),
+		kicked:          make(chan string, 1),
+		economy:         make(chan *domain.Economy, 1),
+		economyRevision: -1, // Unseeded JoinContext; revision zero is valid.
 	}
+	if state != nil {
+		active.applyEconomy(state, s.items)
+	}
+	s.place(&active.Player)
+	changedAreas[active.AreaID] = true
 	active.record() // Persist spawn corrections even if the player never moves.
 	s.live[active.ID] = active
 	s.byNameKey[active.nameKey] = active
@@ -71,7 +81,7 @@ func (s *playerSystem) join(
 	s.broadcastAreas(snapshot, changedAreas)
 	return Session{
 		Token: active.token, Updates: active.updates, Events: active.events,
-		Chats: active.chats, Kicked: active.kicked,
+		Chats: active.chats, Kicked: active.kicked, Economy: active.economy,
 	}
 }
 
@@ -204,15 +214,18 @@ func (p *activePlayer) respawn(areaID string, spawn Point) {
 	p.Health = p.MaxHealth
 }
 
-func (p *activePlayer) setEquipmentStats(stats item.EquipmentStats) {
-	previousMaxHealth := p.MaxHealth
-	p.EquipmentStats = stats
-	p.MaxHealth = playerMaxHealth +
-		(p.Vitality+p.EquipmentStats.Vitality)*vitalityHealthPerRank
-	if p.MaxHealth > previousMaxHealth {
-		p.Health += p.MaxHealth - previousMaxHealth
+func (p *activePlayer) setEquipmentStats(stats item.EquipmentStats) bool {
+	maxHealth := playerMaxHealth + (p.Vitality+stats.Vitality)*vitalityHealthPerRank
+	if p.EquipmentStats == stats && p.MaxHealth == maxHealth {
+		return false
 	}
-	p.Health = min(p.Health, p.MaxHealth)
+	p.EquipmentStats = stats
+	if maxHealth > p.MaxHealth {
+		p.Health += maxHealth - p.MaxHealth
+	}
+	p.MaxHealth = maxHealth
+	p.Health = min(p.Health, maxHealth)
+	return true
 }
 
 func (s *playerSystem) snapshot(areaID string, enemies map[uint64]*Enemy, drops []*GroundItem) Snapshot {
@@ -286,6 +299,7 @@ func closePlayer(player *activePlayer, reason string) {
 	close(player.updates)
 	close(player.events)
 	close(player.chats)
+	close(player.economy)
 }
 
 func sendEvent(player *activePlayer, event Event) {

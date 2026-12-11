@@ -59,6 +59,9 @@ type GroundItem struct {
 type Session struct {
 	Token   string
 	Updates <-chan Snapshot
+	// Economy is private to this session. An unread snapshot is replaced by
+	// newer committed state. JoinEconomy seeds it before admission returns.
+	Economy <-chan *domain.Economy
 	Events  <-chan Event
 	Chats   <-chan ChatMessage
 	Kicked  <-chan string
@@ -95,9 +98,8 @@ const (
 )
 
 type Event struct {
-	Kind             EventKind
-	Message          string
-	InventoryChanged bool
+	Kind    EventKind
+	Message string
 }
 
 type AttackResult struct {

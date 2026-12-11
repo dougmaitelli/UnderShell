@@ -81,17 +81,17 @@ func TestAddItemStacksToLimitThenUsesNextSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Items) != 1 || first.Items[0].Quantity != 1 {
-		t.Fatalf("first pickup = %#v", first.Items)
+	if len(first.Inventory.Items) != 1 || first.Inventory.Items[0].Quantity != 1 {
+		t.Fatalf("first pickup = %#v", first.Inventory.Items)
 	}
-	if len(second.Items) != 1 || second.Items[0].Quantity != 2 {
-		t.Fatalf("second pickup = %#v", second.Items)
+	if len(second.Inventory.Items) != 1 || second.Inventory.Items[0].Quantity != 2 {
+		t.Fatalf("second pickup = %#v", second.Inventory.Items)
 	}
-	if len(third.Items) != 2 ||
-		third.Items[0].Quantity != 2 ||
-		third.Items[1].Quantity != 1 ||
-		third.Items[1].Slot != 2 {
-		t.Fatalf("third pickup = %#v", third.Items)
+	if len(third.Inventory.Items) != 2 ||
+		third.Inventory.Items[0].Quantity != 2 ||
+		third.Inventory.Items[1].Quantity != 1 ||
+		third.Inventory.Items[1].Slot != 2 {
+		t.Fatalf("third pickup = %#v", third.Inventory.Items)
 	}
 }
 
@@ -138,12 +138,13 @@ func TestAddItemsDistributesQuantityAcrossStacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inventory, err := NewInventoryRepository(database.ORM()).AddItems(
+	state, err := NewInventoryRepository(database.ORM()).AddItems(
 		ctx, character.ID, "slime_gel", 2, 5,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	inventory := state.Inventory
 	if len(inventory.Items) != 3 ||
 		inventory.Items[0].Quantity != 2 ||
 		inventory.Items[1].Quantity != 2 ||
@@ -182,34 +183,42 @@ func TestEquipmentAssignmentsArePersistedReplacedAndRemoved(t *testing.T) {
 	}
 
 	equipped, err := inventories.Equip(
-		ctx, character.ID, first.Items[0].Slot, "rusty_sword", "weapon",
+		ctx, character.ID, first.Inventory.Items[0].Slot, "rusty_sword", "weapon",
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slot, ok := equipped.EquippedInventorySlot("weapon"); !ok ||
-		slot != first.Items[0].Slot {
-		t.Fatalf("first equipment assignment = %#v", equipped.Equipment)
+	if slot, ok := equipped.Inventory.EquippedInventorySlot("weapon"); !ok ||
+		slot != first.Inventory.Items[0].Slot {
+		t.Fatalf("first equipment assignment = %#v", equipped.Inventory.Equipment)
 	}
 
 	replaced, err := inventories.Equip(
-		ctx, character.ID, second.Items[1].Slot, "iron_sword", "weapon",
+		ctx, character.ID, second.Inventory.Items[1].Slot, "iron_sword", "weapon",
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(replaced.Equipment) != 1 ||
-		replaced.Equipment[0].InventorySlot != second.Items[1].Slot ||
-		replaced.IsEquipped(first.Items[0].Slot) {
-		t.Fatalf("replaced equipment assignment = %#v", replaced.Equipment)
+	if len(replaced.Inventory.Equipment) != 1 ||
+		replaced.Inventory.Equipment[0].InventorySlot != second.Inventory.Items[1].Slot ||
+		replaced.Inventory.IsEquipped(first.Inventory.Items[0].Slot) {
+		t.Fatalf("replaced equipment assignment = %#v", replaced.Inventory.Equipment)
+	}
+	unchanged, err := inventories.Equip(ctx, character.ID, second.Inventory.Items[1].Slot, "iron_sword", "weapon")
+	if err != nil || unchanged.Revision != replaced.Revision || !unchanged.Inventory.IsEquipped(second.Inventory.Items[1].Slot) {
+		t.Fatalf("repeating equip changed state: %+v, %v", unchanged, err)
 	}
 
 	unequipped, err := inventories.Unequip(ctx, character.ID, "weapon")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(unequipped.Equipment) != 0 {
-		t.Fatalf("equipment remained after unequip: %#v", unequipped.Equipment)
+	if len(unequipped.Inventory.Equipment) != 0 || unequipped.Revision != replaced.Revision+1 {
+		t.Fatalf("unequip state = %+v", unequipped)
+	}
+	unchanged, err = inventories.Unequip(ctx, character.ID, "weapon")
+	if err != nil || unchanged.Revision != unequipped.Revision {
+		t.Fatalf("repeating unequip changed state: %+v, %v", unchanged, err)
 	}
 }
 
@@ -246,25 +255,25 @@ func TestConsumeItemDecrementsThenRemovesOwnedStack(t *testing.T) {
 	}
 
 	remaining, err := inventories.ConsumeItem(
-		ctx, character.ID, stacked.Items[0].Slot, "health_potion",
+		ctx, character.ID, stacked.Inventory.Items[0].Slot, "health_potion",
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(remaining.Items) != 1 || remaining.Items[0].Quantity != 1 {
-		t.Fatalf("consumed stack = %#v", remaining.Items)
+	if len(remaining.Inventory.Items) != 1 || remaining.Inventory.Items[0].Quantity != 1 {
+		t.Fatalf("consumed stack = %#v", remaining.Inventory.Items)
 	}
 	empty, err := inventories.ConsumeItem(
-		ctx, character.ID, remaining.Items[0].Slot, "health_potion",
+		ctx, character.ID, remaining.Inventory.Items[0].Slot, "health_potion",
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(empty.Items) != 0 {
-		t.Fatalf("last consumed item remained: %#v", empty.Items)
+	if len(empty.Inventory.Items) != 0 {
+		t.Fatalf("last consumed item remained: %#v", empty.Inventory.Items)
 	}
 	if _, err := inventories.ConsumeItem(
-		ctx, character.ID, remaining.Items[0].Slot, "health_potion",
+		ctx, character.ID, remaining.Inventory.Items[0].Slot, "health_potion",
 	); !errors.Is(err, ErrItemNotOwned) {
 		t.Fatalf("missing consumed item error = %v", err)
 	}

@@ -3,10 +3,12 @@ package ui
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"sshrpg/src/admin"
 	"sshrpg/src/domain"
+	"sshrpg/src/persistence"
 	"sshrpg/src/repository"
 	"sshrpg/src/world"
 )
@@ -41,7 +43,12 @@ func joinTestModel(t *testing.T, check func(context.Context) error) *gameModel {
 	model := newGameModel(Repositories{}, manager, nil, Identity{}, &domain.Character{
 		ID: 1, Name: "Aria",
 	}, nil, t.Context())
-	model.admin = admin.New(joinTestAccounts{check: check}, nil, nil, manager)
+	db, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	model.admin = admin.New(joinTestAccounts{check: check}, repository.NewInventoryRepository(db.ORM()), nil, manager)
 	return model
 }
 

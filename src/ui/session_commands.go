@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"sshrpg/src/domain"
 	"sshrpg/src/repository"
 	"sshrpg/src/world"
 )
@@ -23,18 +24,13 @@ func (m *gameModel) createCharacter(name string) tea.Cmd {
 				Name:           name,
 			},
 		)
-		if err != nil {
-			return characterCreatedMsg{err: err}
-		}
-		inventory, err := m.repositories.Inventories.FindOrCreate(ctx, char.ID)
-		return characterCreatedMsg{character: char, inventory: inventory, err: err}
+		return characterCreatedMsg{character: char, err: err}
 	}
 }
 
 func (m *gameModel) joinWorld() tea.Cmd {
 	player := world.Player{
 		ID: m.character.ID, Name: m.character.Name,
-		EquipmentStats: m.equipmentStats(m.inventory),
 	}
 	ctx, conn, admit := m.ctx, &m.connection, m.admin.Admit
 	return func() tea.Msg {
@@ -63,23 +59,31 @@ func (m *gameModel) attack() tea.Cmd {
 
 func (m *gameModel) pickup() tea.Cmd {
 	id, token := m.character.ID, m.connection.session.Token
-	inventories := m.repositories.Inventories
+	inventories, manager := m.repositories.Inventories, m.world
 	return func() tea.Msg {
 		var msg pickupResultMsg
 		var receipt string
+		var candidate *domain.Economy
 		msg.err = m.world.Pickup(id, token, func(item world.PickupItem) error {
 			ctx, cancel := m.databaseContext()
 			defer cancel()
 			var err error
 			receipt = item.Receipt
 			msg.itemName = item.Name
-			msg.inventory, err = inventories.StorePickup(ctx, id, receipt, item.ItemKey, item.MaxStack)
+			candidate, err = inventories.StorePickup(ctx, id, receipt, item.ItemKey, item.MaxStack)
+			if err == nil {
+				manager.PublishEconomy(id, candidate)
+			}
 			return err
 		}, func(receipt string) (bool, error) {
 			// Resolution belongs to the world claim, not the terminal that started it.
 			ctx, cancel := context.WithTimeout(context.Background(), databaseOperationTimeout)
 			defer cancel()
-			return inventories.ResolvePickup(ctx, receipt)
+			credited, err := inventories.ResolvePickup(ctx, receipt)
+			if err == nil && credited {
+				manager.PublishEconomy(id, candidate)
+			}
+			return credited, err
 		})
 		if msg.err != nil && m.log != nil {
 			m.log.Error("store picked up item", "character_id", id, "receipt", receipt, "error", msg.err)
@@ -123,14 +127,10 @@ func (m *gameModel) executeAdminCommand(message string) tea.Cmd {
 	}
 }
 
-func (m *gameModel) reloadInventory() tea.Cmd {
+func waitForEconomy(updates <-chan *domain.Economy) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := m.databaseContext()
-		defer cancel()
-		inventory, err := m.repositories.Inventories.FindOrCreate(
-			ctx, m.character.ID,
-		)
-		return inventoryReloadedMsg{inventory: inventory, err: err}
+		state := <-updates
+		return economyMsg{state: state}
 	}
 }
 

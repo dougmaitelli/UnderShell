@@ -46,7 +46,7 @@ func TestQuestCompletionConsumesItemsAndRewardsGoldAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if accepted.Status != domain.QuestActive || accepted.GiverID != "orin" {
+	if len(accepted.Quests) != 1 || accepted.Quests[0].Status != domain.QuestActive || accepted.Quests[0].GiverID != "orin" {
 		t.Fatalf("unexpected accepted quest: %#v", accepted)
 	}
 	completed, err := quests.Complete(ctx, character.ID, &quest.Definition{
@@ -59,8 +59,8 @@ func TestQuestCompletionConsumesItemsAndRewardsGoldAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if completed.Quest.Status != domain.QuestCompleted {
-		t.Fatalf("quest status = %q, want completed", completed.Quest.Status)
+	if len(completed.Quests) != 1 || completed.Quests[0].Status != domain.QuestCompleted || completed.Revision != accepted.Revision+1 {
+		t.Fatalf("quest completion = %+v", completed)
 	}
 	if completed.Gold != domain.DefaultStartingGold+30 {
 		t.Fatalf("gold = %d, want %d", completed.Gold, domain.DefaultStartingGold+30)
@@ -85,6 +85,10 @@ func TestQuestCompletionConsumesItemsAndRewardsGoldAtomically(t *testing.T) {
 		ctx, character.ID, &quest.Definition{ID: "slime_supplies"},
 	); !errors.Is(err, ErrQuestNotActive) {
 		t.Fatalf("expected completed quest rejection, got %v", err)
+	}
+	replayed, err := quests.Accept(ctx, AcceptQuestParams{CharacterID: character.ID, QuestID: "slime_supplies", GiverID: "other"})
+	if err != nil || replayed.Revision != completed.Revision || len(replayed.Quests) != 1 || replayed.Quests[0] != completed.Quests[0] {
+		t.Fatalf("re-accepting a completed quest changed state: %+v, %v", replayed, err)
 	}
 }
 
@@ -191,13 +195,12 @@ func TestQuestStateAndProgressPersistAcrossDatabaseReopen(t *testing.T) {
 		progress[0].GiverID != "orin" {
 		t.Fatalf("active quest did not persist: %#v", progress)
 	}
-	inventory, err := NewInventoryRepository(database.ORM()).
-		FindOrCreate(ctx, character.ID)
+	state, err := NewInventoryRepository(database.ORM()).LoadEconomy(ctx, character.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inventory.Items) != 1 || inventory.Items[0].Quantity != 2 {
-		t.Fatalf("quest item progress did not persist: %#v", inventory.Items)
+	if state.Revision != 3 || len(state.Inventory.Items) != 1 || state.Inventory.Items[0].Quantity != 2 {
+		t.Fatalf("quest progress or revision did not persist: %+v", state)
 	}
 	definition := quest.Definition{
 		ID: "slime_supplies",
@@ -210,8 +213,8 @@ func TestQuestStateAndProgressPersistAcrossDatabaseReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if completed.Gold != domain.DefaultStartingGold+30 {
-		t.Fatalf("completed quest gold = %d", completed.Gold)
+	if completed.Gold != domain.DefaultStartingGold+30 || completed.Revision != state.Revision+1 {
+		t.Fatalf("completion after reopen: %+v", completed)
 	}
 	if err := database.Close(); err != nil {
 		t.Fatal(err)

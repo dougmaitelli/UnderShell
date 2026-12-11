@@ -19,12 +19,6 @@ var (
 	ErrQuestItemsIncomplete = errors.New("quest items are incomplete")
 )
 
-type QuestCompletion struct {
-	Quest     domain.CharacterQuest
-	Inventory *domain.Inventory
-	Gold      int
-}
-
 type AcceptQuestParams struct {
 	CharacterID int64
 	QuestID     string
@@ -33,8 +27,8 @@ type AcceptQuestParams struct {
 
 type QuestRepository interface {
 	FindByCharacter(context.Context, int64) ([]domain.CharacterQuest, error)
-	Accept(context.Context, AcceptQuestParams) (domain.CharacterQuest, error)
-	Complete(context.Context, int64, *quest.Definition) (QuestCompletion, error)
+	Accept(context.Context, AcceptQuestParams) (*domain.Economy, error)
+	Complete(context.Context, int64, *quest.Definition) (*domain.Economy, error)
 }
 
 type BunQuestRepository struct {
@@ -49,17 +43,13 @@ func (r *BunQuestRepository) FindByCharacter(
 	ctx context.Context,
 	characterID int64,
 ) ([]domain.CharacterQuest, error) {
-	records := make([]entity.CharacterQuest, 0)
-	if err := r.db.NewSelect().
-		Model(&records).
+	var quests []domain.CharacterQuest
+	if err := r.db.NewSelect().Table("character_quests").
+		Column("quest_id", "giver_id", "status", "accepted_at", "completed_at").
 		Where("character_id = ?", characterID).
 		Order("accepted_at ASC", "quest_id ASC").
-		Scan(ctx); err != nil {
+		Scan(ctx, &quests); err != nil {
 		return nil, fmt.Errorf("find character quests: %w", err)
-	}
-	quests := make([]domain.CharacterQuest, len(records))
-	for index, record := range records {
-		quests[index] = toDomainQuest(record)
 	}
 	return quests, nil
 }
@@ -67,56 +57,40 @@ func (r *BunQuestRepository) FindByCharacter(
 func (r *BunQuestRepository) Accept(
 	ctx context.Context,
 	params AcceptQuestParams,
-) (domain.CharacterQuest, error) {
-	record := &entity.CharacterQuest{
-		CharacterID: params.CharacterID,
-		QuestID:     params.QuestID,
-		GiverID:     params.GiverID,
-		Status:      string(domain.QuestActive),
-		AcceptedAt:  time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	result, err := r.db.NewInsert().Model(record).Ignore().Exec(ctx)
-	if err != nil {
-		return domain.CharacterQuest{}, fmt.Errorf("accept quest: %w", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return domain.CharacterQuest{}, fmt.Errorf("read accepted quest count: %w", err)
-	}
-	if affected == 0 {
-		if err := r.db.NewSelect().
-			Model(record).
-			WherePK().
-			Scan(ctx); err != nil {
-			return domain.CharacterQuest{}, fmt.Errorf("find existing quest: %w", err)
+) (*domain.Economy, error) {
+	return changeEconomy(ctx, r.db, params.CharacterID, "accept quest", func(tx bun.Tx) (bool, error) {
+		record := &entity.CharacterQuest{
+			CharacterID: params.CharacterID, QuestID: params.QuestID, GiverID: params.GiverID,
+			Status: string(domain.QuestActive), AcceptedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		}
-	}
-	return toDomainQuest(*record), nil
+		result, err := tx.NewInsert().Model(record).On("CONFLICT (character_id, quest_id) DO NOTHING").Exec(ctx)
+		if err != nil {
+			return false, fmt.Errorf("accept quest: %w", err)
+		}
+		n, err := result.RowsAffected()
+		return n != 0, err
+	})
 }
 
 func (r *BunQuestRepository) Complete(
 	ctx context.Context,
 	characterID int64,
 	definition *quest.Definition,
-) (QuestCompletion, error) {
-	var completion QuestCompletion
-	err := runEconomicTransaction(ctx, r.db, "quest completion", func(tx bun.Tx) error {
-		if err := lockInventory(ctx, tx, characterID); err != nil {
-			return err
-		}
+) (*domain.Economy, error) {
+	return changeEconomy(ctx, r.db, characterID, "quest completion", func(tx bun.Tx) (bool, error) {
 		record := &entity.CharacterQuest{
 			CharacterID: characterID,
 			QuestID:     definition.ID,
 		}
 		err := lockForUpdate(tx.NewSelect().Model(record).WherePK(), tx).Scan(ctx)
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrQuestNotActive
+			return false, ErrQuestNotActive
 		}
 		if err != nil {
-			return fmt.Errorf("find active quest: %w", err)
+			return false, fmt.Errorf("find active quest: %w", err)
 		}
 		if record.Status != string(domain.QuestActive) {
-			return ErrQuestNotActive
+			return false, ErrQuestNotActive
 		}
 
 		stacks := make([]entity.InventoryItem, 0)
@@ -125,14 +99,14 @@ func (r *BunQuestRepository) Complete(
 			Where("character_id = ?", characterID).
 			Where("item_key = ?", definition.Objective.Item.ID).
 			Order("slot ASC"), tx).Scan(ctx); err != nil {
-			return fmt.Errorf("find quest items: %w", err)
+			return false, fmt.Errorf("find quest items: %w", err)
 		}
 		total := 0
 		for _, stack := range stacks {
 			total += stack.Quantity
 		}
 		if total < definition.Objective.Quantity {
-			return ErrQuestItemsIncomplete
+			return false, ErrQuestItemsIncomplete
 		}
 
 		// Claim completion before consuming items or awarding gold. The status
@@ -146,10 +120,10 @@ func (r *BunQuestRepository) Complete(
 			Where("status = ?", domain.QuestActive).
 			Exec(ctx)
 		if err != nil {
-			return fmt.Errorf("claim quest completion: %w", err)
+			return false, fmt.Errorf("claim quest completion: %w", err)
 		}
 		if err := requireOneRow(result, "claim quest completion"); err != nil {
-			return ErrQuestNotActive
+			return false, ErrQuestNotActive
 		}
 
 		remaining := definition.Objective.Quantity
@@ -160,53 +134,14 @@ func (r *BunQuestRepository) Complete(
 			}
 			units := min(stack.Quantity, remaining)
 			if err := removeStackUnits(ctx, tx, stack, units); err != nil {
-				return err
+				return false, err
 			}
 			remaining -= units
 		}
 
-		if err := ensureCharacterProgress(ctx, tx, characterID); err != nil {
-			return err
-		}
-		if err := lockCharacterProgress(ctx, tx, characterID); err != nil {
-			return err
-		}
 		if definition.Reward.Gold > 0 {
-			result, err := tx.NewUpdate().
-				Model((*entity.CharacterProgress)(nil)).
-				Set("gold = gold + ?", definition.Reward.Gold).
-				Where("character_id = ?", characterID).
-				Exec(ctx)
-			if err != nil {
-				return fmt.Errorf("add quest reward gold: %w", err)
-			}
-			if err := requireOneRow(result, "add quest reward gold"); err != nil {
-				return err
-			}
+			return true, changeGold(ctx, tx, characterID, definition.Reward.Gold)
 		}
-		inventory, err := (&BunInventoryRepository{db: tx}).FindOrCreate(ctx, characterID)
-		if err != nil {
-			return err
-		}
-		gold, err := characterGold(ctx, tx, characterID)
-		if err != nil {
-			return err
-		}
-		completion = QuestCompletion{
-			Quest: toDomainQuest(*record), Inventory: inventory, Gold: gold,
-		}
-		return nil
+		return true, nil
 	})
-	if err != nil {
-		return QuestCompletion{}, err
-	}
-	return completion, nil
-}
-
-func toDomainQuest(record entity.CharacterQuest) domain.CharacterQuest {
-	return domain.CharacterQuest{
-		QuestID: record.QuestID, GiverID: record.GiverID,
-		Status:     domain.QuestStatus(record.Status),
-		AcceptedAt: record.AcceptedAt, CompletedAt: record.CompletedAt,
-	}
 }

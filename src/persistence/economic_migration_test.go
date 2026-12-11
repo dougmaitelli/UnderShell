@@ -51,6 +51,7 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 		return n
 	}
 	exec(`INSERT INTO character_progress VALUES (17, 4, 31, 2, 5, 6, 7, -1)`)
+	exec(`INSERT INTO inventories (character_id, created_at) VALUES (17, 'before upgrade')`)
 	exec(`INSERT INTO inventory_items VALUES (17, 3, 'steel_sword', 1)`)
 	exec(`INSERT INTO character_equipment VALUES (17, 'weapon', 3)`)
 	exec(`CREATE UNIQUE INDEX item_key_once ON inventory_items(character_id, item_key)`)
@@ -85,6 +86,9 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 		t.Fatalf("retry after repairing rows: %v", err)
 	}
 	t.Cleanup(func() { _ = upgraded.Close() })
+	if scalar(`SELECT COUNT(*) FROM inventories WHERE character_id=17 AND created_at='before upgrade' AND revision=0`) != 1 {
+		t.Fatal("legacy inventory did not retain its contents and receive a starting revision")
+	}
 	if scalar(`SELECT COUNT(*) FROM character_progress WHERE character_id=17 AND level=4
 		AND experience=31 AND skill_points=2 AND attack=5 AND defense=6 AND vitality=7 AND gold=83`) != 1 ||
 		scalar(`SELECT COUNT(*) FROM equipped_items WHERE character_id=17 AND equipment_slot='weapon'
@@ -126,12 +130,16 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 	}
 
 	// Simulate a restart after DDL committed but before Bun recorded it.
-	exec("DELETE FROM bun_migrations WHERE name='202612100002'")
+	exec("UPDATE inventories SET revision=7 WHERE character_id=17")
+	exec("DELETE FROM bun_migrations WHERE name IN ('202612100002','202612100004')")
 	schemaVersion = scalar("PRAGMA schema_version")
 	if err := upgraded.applyMigrations(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := scalar("PRAGMA schema_version"); got != schemaVersion {
 		t.Fatalf("rerun rebuilt constrained schema: version %d -> %d", schemaVersion, got)
+	}
+	if got := scalar("SELECT revision FROM inventories WHERE character_id=17"); got != 7 {
+		t.Fatalf("rerun reset economy revision to %d", got)
 	}
 }

@@ -81,11 +81,10 @@ const (
 )
 
 type questInteractionMsg struct {
-	kind       questInteractionKind
-	definition *questconfig.Definition
-	progress   domain.CharacterQuest
-	completion repository.QuestCompletion
-	err        error
+	kind             questInteractionKind
+	definition       *questconfig.Definition
+	alreadyCompleted bool
+	err              error
 }
 
 func newQuestState(definitions *questconfig.Quests) questState {
@@ -344,13 +343,23 @@ func (m *gameModel) acceptQuest(
 	return func() tea.Msg {
 		ctx, cancel := m.databaseContext()
 		defer cancel()
-		progress, err := m.repositories.Quests.Accept(ctx, repository.AcceptQuestParams{
+		state, err := m.repositories.Quests.Accept(ctx, repository.AcceptQuestParams{
 			CharacterID: characterID, QuestID: definition.ID,
 			GiverID: giverID,
 		})
+		completed := false
+		if err == nil {
+			m.world.PublishEconomy(characterID, state)
+			for _, q := range state.Quests {
+				if q.QuestID == definition.ID {
+					completed = q.Status == domain.QuestCompleted
+					break
+				}
+			}
+		}
 		return questInteractionMsg{
 			kind: questAccepted, definition: definition,
-			progress: progress, err: err,
+			alreadyCompleted: completed, err: err,
 		}
 	}
 }
@@ -363,9 +372,12 @@ func (m *gameModel) completeQuest(definition *questconfig.Definition) tea.Cmd {
 		completion, err := m.repositories.Quests.Complete(
 			ctx, characterID, definition,
 		)
+		if err == nil {
+			m.world.PublishEconomy(characterID, completion)
+		}
 		return questInteractionMsg{
 			kind: questCompleted, definition: definition,
-			completion: completion, err: err,
+			err: err,
 		}
 	}
 }
@@ -394,8 +406,7 @@ func (m *gameModel) updateQuestInteraction(
 
 	switch msg.kind {
 	case questAccepted:
-		m.quests.progress[msg.progress.QuestID] = msg.progress
-		if msg.progress.Status == domain.QuestCompleted {
+		if msg.alreadyCompleted {
 			return m, m.addEvent(EventView{
 				Kind:    world.EventQuest,
 				Message: "Quest already completed: " + msg.definition.Name,
@@ -406,9 +417,6 @@ func (m *gameModel) updateQuestInteraction(
 			Message: "Quest accepted: " + msg.definition.Name,
 		})
 	case questCompleted:
-		m.quests.progress[msg.completion.Quest.QuestID] = msg.completion.Quest
-		m.inventory = msg.completion.Inventory
-		m.character.Gold = msg.completion.Gold
 		message := "Quest completed: " + msg.definition.Name
 		if msg.definition.Reward.Gold > 0 {
 			message += fmt.Sprintf(" (+%d gold)", msg.definition.Reward.Gold)

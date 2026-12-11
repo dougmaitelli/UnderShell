@@ -19,7 +19,7 @@ type inventoryAfterDebit struct {
 	after func()
 }
 
-func (r inventoryAfterDebit) ConsumeItem(ctx context.Context, id int64, slot int, key string) (*domain.Inventory, error) {
+func (r inventoryAfterDebit) ConsumeItem(ctx context.Context, id int64, slot int, key string) (*domain.Economy, error) {
 	inv, err := r.InventoryRepository.ConsumeItem(ctx, id, slot, key)
 	if err == nil {
 		r.after()
@@ -91,11 +91,11 @@ func TestPotionSettlement(t *testing.T) {
 					}
 				}
 			}}
-			m := newGameModel(Repositories{Inventories: store}, w, nil, Identity{}, &domain.Character{ID: player.ID}, initial, parent)
+			m := newGameModel(Repositories{Inventories: store}, w, nil, Identity{}, &domain.Character{ID: player.ID}, initial.Inventory, parent)
 			defer m.cancel()
 			m.connection.session = session
 			// Discard the command result; the old UI may no longer process messages.
-			m.useConsumable(InventoryItemView{Item: initial.Items[0], Definition: potion})()
+			m.useConsumable(InventoryItemView{Item: initial.Inventory.Items[0], Definition: potion})()
 			if !debited {
 				t.Fatal("potion debit did not commit")
 			}

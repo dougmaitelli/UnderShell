@@ -63,7 +63,7 @@ func (h *Handler) Admit(ctx context.Context, player world.Player) (world.Session
 		return world.Session{}, ErrAccountBanned
 	}
 	player.Role = role
-	return h.world.JoinContext(ctx, player)
+	return h.world.JoinEconomy(ctx, player, h.inventories.LoadEconomy)
 }
 
 func (h *Handler) ExecuteChat(
@@ -404,15 +404,16 @@ func (h *Handler) giveItem(
 	if err != nil {
 		return "", playerError(target, err)
 	}
-	if _, err := h.inventories.AddItems(
+	state, err := h.inventories.AddItems(
 		ctx, player.ID, definition.ID, definition.MaxStack, quantity,
-	); err != nil {
+	)
+	if err != nil {
 		return "", fmt.Errorf("give item: %w", err)
 	}
+	h.world.PublishEconomy(player.ID, state)
 	h.world.NotifyPlayer(
 		player.ID,
 		fmt.Sprintf("Received %d × %s", quantity, definition.Name),
-		true,
 	)
 	return fmt.Sprintf(
 		"Granted %d × %s to %s.", quantity, definition.Name, player.Name,

@@ -27,6 +27,7 @@ func newRuntimeState(manager *Manager) *runtimeState {
 	state := &runtimeState{
 		players: playerSystem{
 			areas:     manager.areas,
+			items:     manager.items,
 			live:      make(map[int64]*activePlayer),
 			byNameKey: make(map[string]*activePlayer),
 		},
@@ -89,7 +90,7 @@ func (s *runtimeState) finishPickup(pickup pickupCompletion) {
 func (s *runtimeState) handle(event any) {
 	switch request := event.(type) {
 	case joinRequest:
-		request.reply <- s.players.join(request.player, request.save, s.chat.history, s.snapshot)
+		request.reply <- s.players.join(request.player, request.save, request.state, s.chat.history, s.snapshot)
 	case moveRequest:
 		player := s.players.authenticated(request.id, request.token)
 		if player == nil {
@@ -153,15 +154,12 @@ func (s *runtimeState) handle(event any) {
 			s.broadcastArea(player.AreaID)
 		}
 		request.reply <- result
-	case updateEquipmentRequest:
-		player := s.players.authenticated(request.id, request.token)
-		if player == nil {
-			request.reply <- Player{}
-			return
+	case publishEconomyRequest:
+		player := s.players.live[request.id]
+		if player != nil && player.applyEconomy(request.state, s.players.items) {
+			s.broadcastArea(player.AreaID)
 		}
-		player.setEquipmentStats(request.stats)
-		s.broadcastArea(player.AreaID)
-		request.reply <- player.Player
+		request.reply <- struct{}{}
 	case spendSkillRequest:
 		player := s.players.authenticated(request.id, request.token)
 		if player == nil || !player.spendSkillPoint(request.skill) {
@@ -295,10 +293,7 @@ func (s *runtimeState) handle(event any) {
 			request.reply <- false
 			return
 		}
-		sendEvent(player, Event{
-			Kind: EventAdmin, Message: request.message,
-			InventoryChanged: request.inventoryChanged,
-		})
+		sendEvent(player, Event{Kind: EventAdmin, Message: request.message})
 		request.reply <- true
 	case adminSetRoleRequest:
 		player := s.players.live[request.id]

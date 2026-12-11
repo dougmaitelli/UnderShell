@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"charm.land/ssh"
@@ -43,10 +44,11 @@ func New(
 	admission := newAdmissionController(admissionConfig)
 	runner.SetRegistrationLimiter(admission)
 	s := &ssh.Server{
-		Addr:        addr,
-		IdleTimeout: 30 * time.Minute,
-		MaxTimeout:  12 * time.Hour,
-		Version:     "SSH-RPG",
+		HandshakeTimeout: 15 * time.Second,
+		Addr:             addr,
+		IdleTimeout:      5 * time.Minute,
+		MaxTimeout:       12 * time.Hour,
+		Version:          "SSH-RPG",
 		PublicKeyHandler: func(ctx ssh.Context, key ssh.PublicKey) bool {
 			identity := ui.Identity{
 				Fingerprint: gossh.FingerprintSHA256(key),
@@ -70,12 +72,8 @@ func New(
 				admission.releaseConnection(ip)
 			}}
 		},
-		Handler: func(session ssh.Session) {
-			if !admission.acquireSession() {
-				_, _ = session.Write([]byte("The server is at its session limit. Please try again later.\n"))
-				return
-			}
-			defer admission.releaseSession()
+		ChannelHandlers: map[string]ssh.ChannelHandler{"session": admission.handleSessionChannel},
+		Handler: channelGame(func(session ssh.Session) {
 			value := session.Context().Value(identityKey{})
 			identity, ok := value.(ui.Identity)
 			if !ok {
@@ -84,12 +82,48 @@ func New(
 			}
 			runner.Run(session, identity)
 			_, _ = session.Write([]byte("\x1b[?25h\x1b[?1049l"))
-		},
+		}),
 		LocalPortForwardingCallback:   func(_ ssh.Context, _ string, _ uint32) bool { return false },
 		ReversePortForwardingCallback: func(_ ssh.Context, _ string, _ uint32) bool { return false },
 	}
 	s.AddHostKey(signer)
 	return &Server{server: s, log: log, admission: admission}, nil
+}
+
+// SSH's default game handler runs asynchronously and its context normally lasts
+// for the whole connection. Give each admitted channel its own cancellation.
+type sessionContext struct {
+	ssh.Context
+	lifetime context.Context
+	game     sync.Once
+}
+
+func (c *sessionContext) Done() <-chan struct{} { return c.lifetime.Done() }
+func (c *sessionContext) Err() error            { return c.lifetime.Err() }
+func (c *sessionContext) Value(key any) any     { return c.lifetime.Value(key) }
+
+func channelGame(run ssh.Handler) ssh.Handler {
+	return func(session ssh.Session) {
+		ctx := session.Context().(*sessionContext)
+		ctx.game.Do(func() { run(session) })
+	}
+}
+
+func (a *admissionController) handleSessionChannel(s *ssh.Server, conn *gossh.ServerConn, ch gossh.NewChannel, parent ssh.Context) {
+	if !a.acquireSession() {
+		_ = ch.Reject(gossh.ResourceShortage, "The server is at its session limit. Please try again later.")
+		return
+	}
+	defer a.releaseSession()
+	lifetime, cancel := context.WithCancel(parent)
+	ctx := &sessionContext{Context: parent, lifetime: lifetime}
+	defer func() {
+		cancel()
+		// Wait for an active game to finish, or prevent a scheduled game
+		// from starting after this channel has returned its slot.
+		ctx.game.Do(func() {})
+	}()
+	ssh.DefaultSessionHandler(s, conn, ch, ctx)
 }
 
 func (s *Server) ListenAndServe() error {

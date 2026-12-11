@@ -37,7 +37,7 @@ Runtime paths and listener settings are configured with environment variables:
 | `SSH_HOST_KEY_PATH` | `./data/ssh_host_ed25519` | Persistent server host key |
 | `SSH_MAX_CONNECTIONS` | `128` | Maximum concurrent pre-authenticated and authenticated TCP connections |
 | `SSH_MAX_CONNECTIONS_PER_IP` | `2` | Maximum concurrent TCP connections from one source IP |
-| `SSH_MAX_SESSIONS` | `64` | Maximum concurrent interactive SSH sessions |
+| `SSH_MAX_SESSIONS` | `64` | Maximum SSH session channels across all connections, including channels that have not started a game |
 | `SSH_HANDSHAKES_PER_MINUTE_PER_IP` | `30` | Raw SSH connection attempts allowed per source IP per minute |
 | `SSH_REGISTRATIONS_PER_HOUR_PER_IP` | `5` | New-character flows allowed per source IP per hour |
 | `DATABASE_URL` | unset | PostgreSQL connection URL; takes precedence over `DATABASE_PATH` |
@@ -48,6 +48,10 @@ Runtime paths and listener settings are configured with environment variables:
 | `ITEMS_PATH` | `./content/items` | Item definition directory |
 | `ENEMIES_PATH` | `./content/enemies` | Enemy definition directory |
 | `QUESTS_PATH` | `./content/quests` | Quest definition directory |
+
+SSH clients have 15 seconds to complete the handshake. After authentication,
+the connection closes after 5 minutes without SSH traffic. Closing a session
+channel releases its slot after game cleanup, even if the connection stays open.
 
 Admission counters are retained in memory for monitoring integrations, while
 rejected connections are logged immediately. Limits use the TCP peer address.

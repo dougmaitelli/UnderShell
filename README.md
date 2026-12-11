@@ -29,6 +29,8 @@ local installation is required:
 ssh undershell.sh
 ```
 
+![Two players encounter slimes beside the river in Green Meadow, as seen in an SSH terminal.](docs/assets/green-meadow.png)
+
 On the first connection, enter a character name to begin. UnderShell associates
 the character with the SSH key used to connect, so use the same key on future
 connections to continue that character. If SSH has multiple keys available,

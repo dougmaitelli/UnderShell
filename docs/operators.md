@@ -114,6 +114,9 @@ Unclaimed drops expire after five minutes. Each area holds at most 128 ground
 drops; when full, the oldest is removed to make room. A failed pickup returns
 the item with a fresh five-minute lifetime.
 
+If a session ends or is replaced after a potion is removed but before it heals
+the player, the server refunds the potion without waiting for the old terminal.
+
 ## Staff commands
 
 Commands can be entered in the running server's standard-input console or in

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -209,33 +210,44 @@ func (m *gameModel) consumableCanApply(definition *item.Definition) bool {
 }
 
 func (m *gameModel) useConsumable(selected InventoryItemView) tea.Cmd {
+	id, token := m.character.ID, m.connection.session.Token
 	return func() tea.Msg {
 		ctx, cancel := m.databaseContext()
-		defer cancel()
 		definition := selected.Definition
 		inventory, err := m.repositories.Inventories.ConsumeItem(
-			ctx, m.character.ID,
+			ctx, id,
 			selected.Item.Slot, selected.Item.ItemKey,
 		)
+		cancel()
 		if err != nil {
+			if m.log != nil && !errors.Is(err, repository.ErrItemNotOwned) {
+				m.log.Error("consume inventory item", "character_id", id, "item", definition.ID, "error", err)
+			}
 			return inventoryConsumableMsg{
 				itemName: definition.Name, err: err,
 			}
 		}
-		result := m.world.UseConsumable(
-			m.character.ID, m.connection.session.Token, definition.ID,
-		)
-		if result.Applied {
-			return inventoryConsumableMsg{
-				inventory: inventory, healthRestored: result.HealthRestored,
-				itemName: definition.Name,
+		if m.ctx.Err() == nil {
+			result := m.world.UseConsumable(id, token, definition.ID)
+			if result.Applied {
+				return inventoryConsumableMsg{
+					inventory: inventory, healthRestored: result.HealthRestored,
+					itemName: definition.Name,
+				}
 			}
 		}
+		// The debit committed. Restore an unapplied item even if the originating
+		// terminal and its database operation deadline are already gone.
+		refundCtx, cancelRefund := context.WithTimeout(context.WithoutCancel(m.ctx), databaseOperationTimeout)
+		defer cancelRefund()
 		refunded, refundErr := m.repositories.Inventories.AddItem(
-			ctx, m.character.ID,
+			refundCtx, id,
 			definition.ID, definition.MaxStack,
 		)
 		if refundErr != nil {
+			if m.log != nil {
+				m.log.Error("restore unapplied consumable", "character_id", id, "item", definition.ID, "error", refundErr)
+			}
 			return inventoryConsumableMsg{
 				inventory: inventory,
 				itemName:  definition.Name,
@@ -333,13 +345,6 @@ func (m *gameModel) updateInventoryConsumable(
 			m.inventoryMenu.message = "That item is no longer available."
 		} else {
 			m.inventoryMenu.message = "That item could not be used."
-			if m.log != nil {
-				m.log.Error(
-					"use consumable",
-					"character_id", m.character.ID,
-					"error", msg.err,
-				)
-			}
 		}
 		return m, nil
 	}

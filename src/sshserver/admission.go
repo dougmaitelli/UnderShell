@@ -28,47 +28,65 @@ type AdmissionMetrics struct {
 	RegistrationsRejected uint64
 }
 
+// Each limiter has its own budget. At capacity, reject unseen IPs rather
+// than evicting a live window and giving its owner a fresh quota.
+const maxRateLimitIPs = 1024
+
 type fixedWindowEntry struct {
-	started time.Time
-	seen    time.Time
+	key     string
+	expires time.Time
 	count   int
+	next    *fixedWindowEntry
 }
 
 type fixedWindowLimiter struct {
 	mu      sync.Mutex
 	window  time.Duration
 	limit   int
-	entries map[string]fixedWindowEntry
+	entries map[string]*fixedWindowEntry
+	oldest  *fixedWindowEntry
+	newest  *fixedWindowEntry
 }
 
 func newFixedWindowLimiter(window time.Duration, limit int) fixedWindowLimiter {
-	return fixedWindowLimiter{window: window, limit: limit, entries: make(map[string]fixedWindowEntry)}
+	return fixedWindowLimiter{window: window, limit: limit, entries: make(map[string]*fixedWindowEntry)}
 }
 
-func (l *fixedWindowLimiter) allow(key string, now time.Time) bool {
+func (l *fixedWindowLimiter) allow(key string) bool {
 	if l.limit <= 0 {
 		return false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	entry := l.entries[key]
-	if entry.started.IsZero() || now.Sub(entry.started) >= l.window {
-		entry = fixedWindowEntry{started: now}
+	// Sample time under the lock so even concurrent arrivals append in
+	// expiry order. Each window is visited once for removal, never refreshed
+	// by hits or rejections.
+	now := time.Now()
+	for l.oldest != nil && !now.Before(l.oldest.expires) {
+		delete(l.entries, l.oldest.key)
+		l.oldest = l.oldest.next
 	}
-	entry.seen = now
-	if entry.count >= l.limit {
-		l.entries[key] = entry
+	if l.oldest == nil {
+		l.newest = nil
+	}
+	if entry := l.entries[key]; entry != nil {
+		if entry.count >= l.limit {
+			return false
+		}
+		entry.count++
+		return true
+	}
+	if len(l.entries) >= maxRateLimitIPs {
 		return false
 	}
-	entry.count++
+	entry := &fixedWindowEntry{key: key, expires: now.Add(l.window), count: 1}
 	l.entries[key] = entry
-	if len(l.entries) > 1024 {
-		for candidate, value := range l.entries {
-			if now.Sub(value.seen) >= 2*l.window {
-				delete(l.entries, candidate)
-			}
-		}
+	if l.newest == nil {
+		l.oldest = entry
+	} else {
+		l.newest.next = entry
 	}
+	l.newest = entry
 	return true
 }
 
@@ -105,8 +123,8 @@ func newAdmissionController(config AdmissionConfig) *admissionController {
 	}
 }
 
-func (a *admissionController) acquireConnection(ip string, now time.Time) bool {
-	if !a.handshakes.allow(ip, now) {
+func (a *admissionController) acquireConnection(ip string) bool {
+	if !a.handshakes.allow(ip) {
 		a.handshakesRejected.Add(1)
 		a.connectionsRejected.Add(1)
 		return false
@@ -181,7 +199,7 @@ func (a *admissionController) releaseSession() {
 }
 
 func (a *admissionController) AllowRegistration(ip string) bool {
-	if a.registrations.allow(ip, time.Now()) {
+	if a.registrations.allow(ip) {
 		a.registrationsAllowed.Add(1)
 		return true
 	}

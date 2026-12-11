@@ -60,7 +60,7 @@ func New(
 		},
 		ConnCallback: func(_ ssh.Context, connection net.Conn) net.Conn {
 			ip := remoteIP(connection.RemoteAddr())
-			if !admission.acquireConnection(ip, time.Now()) {
+			if !admission.acquireConnection(ip) {
 				metrics := admission.metrics()
 				log.Warn("SSH connection rejected", "remote_ip", ip,
 					"connections_active", metrics.ConnectionsActive,

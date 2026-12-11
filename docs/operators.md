@@ -94,6 +94,11 @@ channel releases its slot after game cleanup, even if the connection stays open.
 
 Admission counters are retained in memory for monitoring integrations, while
 rejected connections are logged immediately. Limits use the TCP peer address.
+The handshake and registration limiters each track up to 1,024 distinct IPs.
+If all slots in a limiter have unexpired windows, it rejects new IPs rather
+than resetting another IP's quota. A slot becomes reusable when its fixed
+window ends: one minute for handshakes, one hour for registrations. Further
+attempts do not extend the window.
 When deploying behind a proxy, use a TCP-aware rate-limiting proxy as the primary
 edge defense and ensure its connection limits account for the fact that the game
 sees the proxy as the peer; PROXY protocol addresses are not currently consumed

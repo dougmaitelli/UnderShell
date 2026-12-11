@@ -87,6 +87,13 @@ creates a randomly named database from `template0`, runs its migrations and
 queries there, and drops only that database on cleanup. Do not grant `CREATEDB`
 to your game server role for this purpose.
 
+To measure one area broadcast to 1, 16, or 64 players with 16 enemies and
+128 ground drops (excluding SSH and rendering), run:
+
+```sh
+GOMAXPROCS=1 go test -run '^$' -bench '^BenchmarkBroadcastArea$' -benchmem ./src/world
+```
+
 ## Staff commands
 
 Commands can be entered in the running server's standard-input console or in
@@ -271,6 +278,9 @@ an error if it cannot persist them.
 Disconnecting during login removes only that session, not a newer connection.
 If a pickup is interrupted, a committed item stays in inventory; if the save
 fails, the drop returns to its original spot in the running world.
+Unclaimed drops expire after five minutes. Each area holds at most 128 ground
+drops; when full, the oldest is removed to make room. A failed pickup returns
+the item with a fresh five-minute lifetime.
 
 ## Content system
 

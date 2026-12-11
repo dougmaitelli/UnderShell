@@ -49,9 +49,7 @@ func (s *runtimeState) run(events <-chan any, finished <-chan pickupCompletion, 
 		case pickup := <-finished:
 			s.finishPickup(pickup)
 		case now := <-enemyTicker.C:
-			for areaID := range s.enemies.tick(&s.players, now) {
-				s.pendingAreas[areaID] = true
-			}
+			s.tick(now)
 		case <-broadcastTicker.C:
 			if len(s.pendingAreas) > 0 {
 				s.broadcastAreas(s.pendingAreas)
@@ -66,10 +64,21 @@ func (s *runtimeState) run(events <-chan any, finished <-chan pickupCompletion, 
 	}
 }
 
+func (s *runtimeState) tick(now time.Time) {
+	for areaID := range s.enemies.tick(&s.players, now) {
+		s.pendingAreas[areaID] = true
+	}
+	for areaID := range s.loot.byArea {
+		if s.loot.expireArea(areaID, now) {
+			s.pendingAreas[areaID] = true
+		}
+	}
+}
+
 func (s *runtimeState) finishPickup(pickup pickupCompletion) {
 	s.claims--
 	if drop := pickup.restore; drop != nil {
-		s.loot.live[drop.ID] = drop
+		s.loot.place(drop, time.Now())
 		s.broadcastArea(drop.AreaID)
 		close(pickup.done)
 	}
@@ -125,7 +134,7 @@ func (s *runtimeState) handle(event any) {
 		)
 	case pickupRequest:
 		player := s.players.authenticated(request.id, request.token)
-		drop := s.loot.take(player)
+		drop := s.loot.take(player, time.Now())
 		if drop != nil {
 			s.claims++
 			s.broadcastArea(drop.AreaID)
@@ -311,8 +320,8 @@ func onlinePlayerResult(player *activePlayer) adminPlayerResult {
 	return adminPlayerResult{player: player.Player}
 }
 
-func (s *runtimeState) snapshot(recipient *activePlayer) Snapshot {
-	return s.players.snapshot(recipient, s.enemies.live, s.loot.live)
+func (s *runtimeState) snapshot(areaID string) Snapshot {
+	return s.players.snapshot(areaID, s.enemies.live, s.loot.dropsInArea(areaID))
 }
 
 func (s *runtimeState) broadcastArea(areaID string) {

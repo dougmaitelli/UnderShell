@@ -26,6 +26,8 @@ type Player struct {
 	EquipmentStats item.EquipmentStats
 }
 
+// Snapshot is a read-only view shared by recipients of the same area broadcast.
+// A later broadcast never modifies slices that have already been published.
 type Snapshot struct {
 	Area    *Area
 	Players []Player
@@ -50,6 +52,8 @@ type GroundItem struct {
 	AreaID string
 	X      int
 	Y      int
+
+	expiresAt time.Time
 }
 
 type Session struct {

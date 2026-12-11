@@ -40,7 +40,7 @@ func (s *playerSystem) join(
 	player Player,
 	save *characterSave,
 	chatHistory []ChatMessage,
-	snapshot func(*activePlayer) Snapshot,
+	snapshot func(string) Snapshot,
 ) Session {
 	changedAreas := map[string]bool{player.AreaID: true}
 	if previous := s.live[player.ID]; previous != nil {
@@ -213,50 +213,49 @@ func (p *activePlayer) setEquipmentStats(stats item.EquipmentStats) {
 	p.Health = min(p.Health, p.MaxHealth)
 }
 
-func (s *playerSystem) snapshot(
-	recipient *activePlayer,
-	enemies map[uint64]*Enemy,
-	drops map[uint64]*GroundItem,
-) Snapshot {
-	area, _ := s.areas.Area(recipient.AreaID)
+func (s *playerSystem) snapshot(areaID string, enemies map[uint64]*Enemy, drops []*GroundItem) Snapshot {
+	area, _ := s.areas.Area(areaID)
 	snapshot := Snapshot{
 		Area: area, Players: make([]Player, 0, len(s.live)),
-		Enemies: make([]Enemy, 0), Drops: make([]GroundItem, 0),
+		Drops: make([]GroundItem, len(drops)),
 	}
 	for _, player := range s.live {
-		if player.AreaID == recipient.AreaID {
+		if player.AreaID == areaID {
 			snapshot.Players = append(snapshot.Players, player.Player)
 		}
 	}
 	for _, enemy := range enemies {
-		if enemy.AreaID == recipient.AreaID {
+		if enemy.AreaID == areaID {
 			snapshot.Enemies = append(snapshot.Enemies, *enemy)
 		}
 	}
-	for _, drop := range drops {
-		if drop.AreaID == recipient.AreaID {
-			snapshot.Drops = append(snapshot.Drops, *drop)
-		}
+	for i, drop := range drops {
+		snapshot.Drops[i] = *drop
 	}
 	return snapshot
 }
 
 func (s *playerSystem) broadcastArea(
-	snapshot func(*activePlayer) Snapshot,
+	snapshot func(string) Snapshot,
 	areaID string,
 ) {
 	s.broadcastAreas(snapshot, map[string]bool{areaID: true})
 }
 
 func (s *playerSystem) broadcastAreas(
-	snapshot func(*activePlayer) Snapshot,
+	snapshot func(string) Snapshot,
 	areaIDs map[string]bool,
 ) {
+	snapshots := make(map[string]Snapshot)
 	for _, recipient := range s.live {
-		if areaIDs != nil && !areaIDs[recipient.AreaID] {
+		if !areaIDs[recipient.AreaID] {
 			continue
 		}
-		next := snapshot(recipient)
+		next, ok := snapshots[recipient.AreaID]
+		if !ok {
+			next = snapshot(recipient.AreaID)
+			snapshots[recipient.AreaID] = next
+		}
 		select {
 		case <-recipient.updates:
 		default:

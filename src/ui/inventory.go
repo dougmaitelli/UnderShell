@@ -41,18 +41,17 @@ type InventoryView struct {
 
 type inventoryEquipmentMsg struct {
 	inventory *domain.Inventory
-	player    world.Player
 	itemName  string
 	equipped  bool
 	err       error
 }
 
 type inventoryConsumableMsg struct {
-	inventory     *domain.Inventory
-	result        world.ConsumableResult
-	itemName      string
-	notApplicable bool
-	err           error
+	inventory      *domain.Inventory
+	healthRestored int
+	itemName       string
+	notApplicable  bool
+	err            error
 }
 
 var equipmentSlotOrder = []item.EquipmentSlot{
@@ -228,7 +227,7 @@ func (m *gameModel) useConsumable(selected InventoryItemView) tea.Cmd {
 		)
 		if result.Applied {
 			return inventoryConsumableMsg{
-				inventory: inventory, result: result,
+				inventory: inventory, healthRestored: result.HealthRestored,
 				itemName: definition.Name,
 			}
 		}
@@ -276,9 +275,8 @@ func (m *gameModel) toggleEquipment(selected InventoryItemView) tea.Cmd {
 				string(definition.EquipmentSlot),
 			)
 		}
-		player := world.Player{}
 		if err == nil {
-			player = m.world.UpdateEquipment(
+			player := m.world.UpdateEquipment(
 				m.character.ID, m.connection.session.Token,
 				m.equipmentStats(inventory),
 			)
@@ -287,7 +285,7 @@ func (m *gameModel) toggleEquipment(selected InventoryItemView) tea.Cmd {
 			}
 		}
 		return inventoryEquipmentMsg{
-			inventory: inventory, player: player, itemName: definition.Name,
+			inventory: inventory, itemName: definition.Name,
 			equipped: equipped, err: err,
 		}
 	}
@@ -314,12 +312,6 @@ func (m *gameModel) updateInventoryEquipment(
 			}
 		}
 		return m, nil
-	}
-	for index := range m.connection.snapshot.Players {
-		if m.connection.snapshot.Players[index].ID == msg.player.ID {
-			m.connection.snapshot.Players[index] = msg.player
-			break
-		}
 	}
 	action := "Unequipped "
 	if msg.equipped {
@@ -355,21 +347,15 @@ func (m *gameModel) updateInventoryConsumable(
 		m.inventoryMenu.message = "That item has no effect right now."
 		return m, nil
 	}
-	for index := range m.connection.snapshot.Players {
-		if m.connection.snapshot.Players[index].ID == msg.result.Player.ID {
-			m.connection.snapshot.Players[index] = msg.result.Player
-			break
-		}
-	}
 	m.inventoryMenu.message = fmt.Sprintf(
 		"Used %s. Restored %d health.",
-		msg.itemName, msg.result.HealthRestored,
+		msg.itemName, msg.healthRestored,
 	)
 	return m, m.addEvent(EventView{
 		Kind: world.EventConsumable,
 		Message: fmt.Sprintf(
 			"Used %s (+%d health)",
-			msg.itemName, msg.result.HealthRestored,
+			msg.itemName, msg.healthRestored,
 		),
 	})
 }

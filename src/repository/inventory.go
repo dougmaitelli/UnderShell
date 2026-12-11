@@ -158,46 +158,60 @@ func (r *BunInventoryRepository) ConsumeItem(
 	slot int,
 	itemKey string,
 ) (*domain.Inventory, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	var inventory *domain.Inventory
+	err := runEconomicTransaction(ctx, r.db, "consume inventory item", func(tx bun.Tx) error {
+		if err := lockInventory(ctx, tx, characterID); err != nil {
+			return err
+		}
+		stack, err := lockOwnedStack(ctx, tx, characterID, slot, itemKey)
+		if err != nil {
+			return err
+		}
+		if err := removeStackUnits(ctx, tx, stack, 1); err != nil {
+			return err
+		}
+		inventory, err = (&BunInventoryRepository{db: tx}).FindOrCreate(ctx, characterID)
+		return err
+	})
 	if err != nil {
-		return nil, fmt.Errorf("begin consume inventory item: %w", err)
+		return nil, err
 	}
-	defer func() {
-		_ = tx.Rollback()
-	}()
+	return inventory, nil
+}
+
+// Callers hold the character's inventory lock before taking a stack lock.
+func lockOwnedStack(ctx context.Context, tx bun.Tx, characterID int64, slot int, itemKey string) (*entity.InventoryItem, error) {
 	stack := new(entity.InventoryItem)
-	err = tx.NewSelect().
+	err := lockForUpdate(tx.NewSelect().
 		Model(stack).
 		Where("character_id = ?", characterID).
 		Where("slot = ?", slot).
-		Where("item_key = ?", itemKey).
-		Scan(ctx)
+		Where("item_key = ?", itemKey), tx).Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrItemNotOwned
 	}
 	if err != nil {
-		return nil, fmt.Errorf("find consumed inventory item: %w", err)
+		return nil, fmt.Errorf("find inventory item: %w", err)
 	}
-	if stack.Quantity > 1 {
-		if _, err := tx.NewUpdate().
-			Model(stack).
-			Set("quantity = quantity - 1").
-			WherePK().
-			Exec(ctx); err != nil {
-			return nil, fmt.Errorf("decrease consumed inventory item: %w", err)
-		}
-	} else if _, err := tx.NewDelete().Model(stack).WherePK().Exec(ctx); err != nil {
-		return nil, fmt.Errorf("remove consumed inventory item: %w", err)
+	return stack, nil
+}
+
+// Remove units from a locked stack without leaving a zero-quantity row.
+func removeStackUnits(ctx context.Context, tx bun.Tx, stack *entity.InventoryItem, units int) error {
+	var result sql.Result
+	var err error
+	if units == stack.Quantity {
+		result, err = tx.NewDelete().Model(stack).WherePK().
+			Where("quantity = ?", stack.Quantity).Exec(ctx)
+	} else {
+		result, err = tx.NewUpdate().Model(stack).WherePK().
+			Set("quantity = quantity - ?", units).
+			Where("quantity = ?", stack.Quantity).Exec(ctx)
 	}
-	inventory, err := (&BunInventoryRepository{db: tx}).
-		FindOrCreate(ctx, characterID)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("remove inventory units: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit consumed inventory item: %w", err)
-	}
-	return inventory, nil
+	return requireOneRow(result, "remove inventory units")
 }
 
 func (r *BunInventoryRepository) Equip(

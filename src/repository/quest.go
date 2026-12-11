@@ -158,30 +158,11 @@ func (r *BunQuestRepository) Complete(
 			if remaining == 0 {
 				break
 			}
-			if stack.Quantity <= remaining {
-				remaining -= stack.Quantity
-				result, err := tx.NewDelete().Model(stack).WherePK().
-					Where("quantity = ?", stack.Quantity).Exec(ctx)
-				if err != nil {
-					return fmt.Errorf("consume quest item stack: %w", err)
-				}
-				if err := requireOneRow(result, "consume quest item stack"); err != nil {
-					return err
-				}
-				continue
-			}
-			result, err := tx.NewUpdate().
-				Model(stack).
-				Column("quantity").
-				Set("quantity = quantity - ?", remaining).
-				WherePK().Where("quantity = ?", stack.Quantity).Exec(ctx)
-			if err != nil {
-				return fmt.Errorf("consume quest items: %w", err)
-			}
-			if err := requireOneRow(result, "consume quest items"); err != nil {
+			units := min(stack.Quantity, remaining)
+			if err := removeStackUnits(ctx, tx, stack, units); err != nil {
 				return err
 			}
-			remaining = 0
+			remaining -= units
 		}
 
 		if err := ensureCharacterProgress(ctx, tx, characterID); err != nil {

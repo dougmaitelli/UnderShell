@@ -96,28 +96,78 @@ func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
 		}
 	})
 
-	t.Run("consume stack", func(t *testing.T) {
+	t.Run("last unit can only be consumed once", func(t *testing.T) {
 		ctx := context.Background()
 		character := createIntegrationCharacter(t, database, "consume")
 		inventories := NewInventoryRepository(database.ORM())
-		inventory, err := inventories.AddItems(ctx, character.ID, "health_potion", 10, 2)
+		inventory, err := inventories.AddItem(ctx, character.ID, "health_potion", 10)
 		if err != nil {
 			t.Fatal(err)
 		}
 		slot := inventory.Items[0].Slot
-		remaining, err := inventories.ConsumeItem(ctx, character.ID, slot, "health_potion")
-		if err != nil {
-			t.Fatal(err)
+		var used atomic.Int32
+		runConcurrently(t, 12, func() error {
+			_, err := inventories.ConsumeItem(ctx, character.ID, slot, "health_potion")
+			if errors.Is(err, ErrItemNotOwned) {
+				return nil
+			}
+			if err == nil {
+				used.Add(1)
+			}
+			return err
+		})
+		if used.Load() != 1 {
+			t.Fatalf("one potion produced %d successful uses", used.Load())
 		}
-		if len(remaining.Items) != 1 || remaining.Items[0].Quantity != 1 {
-			t.Fatalf("consumed stack = %#v", remaining.Items)
-		}
-		empty, err := inventories.ConsumeItem(ctx, character.ID, slot, "health_potion")
+		empty, err := inventories.FindOrCreate(ctx, character.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(empty.Items) != 0 {
 			t.Fatalf("last consumed item remained: %#v", empty.Items)
+		}
+	})
+
+	t.Run("overlapping grants sales and uses", func(t *testing.T) {
+		ctx := t.Context()
+		character := createIntegrationCharacter(t, database, "mixed")
+		inventories := NewInventoryRepository(database.ORM())
+		shops := NewShopRepository(database.ORM())
+		const n, price = 8, 3
+		const key, maxStack = "health_potion", 3 * n
+		// Enough for all sales and uses, even if every grant runs last.
+		inventory, err := inventories.AddItems(ctx, character.ID, key, maxStack, 2*n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slot := inventory.Items[0].Slot
+		var next atomic.Int32
+		runConcurrently(t, 3*n, func() error {
+			switch next.Add(1) % 3 {
+			case 0:
+				_, err := inventories.ConsumeItem(ctx, character.ID, slot, key)
+				return err
+			case 1:
+				_, err := inventories.AddItem(ctx, character.ID, key, maxStack)
+				return err
+			default:
+				_, err := shops.SellItem(ctx, character.ID, slot, key, price)
+				return err
+			}
+		})
+		stored, err := inventories.FindOrCreate(ctx, character.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(stored.Items) != 1 || stored.Items[0].ItemKey != key || stored.Items[0].Quantity != n {
+			t.Fatalf("expected %d potions after grants, sales and uses; got %+v", n, stored.Items)
+		}
+		gold, err := characterGold(ctx, database.ORM(), character.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := domain.DefaultStartingGold + n*price; gold != want {
+			t.Fatalf("gold after %d sales = %d, want %d", n, gold, want)
 		}
 	})
 
@@ -230,6 +280,8 @@ func integrationCharacterName(suffix string) string {
 		return "PgQuester"
 	case "consume":
 		return "PgConsumer"
+	case "mixed":
+		return "PgTrader"
 	default:
 		return "PgKeeper"
 	}

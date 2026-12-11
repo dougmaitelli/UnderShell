@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -105,17 +104,9 @@ func (r *BunShopRepository) SellItem(
 		if err := lockInventory(ctx, tx, characterID); err != nil {
 			return err
 		}
-		stack := new(entity.InventoryItem)
-		err := lockForUpdate(tx.NewSelect().
-			Model(stack).
-			Where("character_id = ?", characterID).
-			Where("slot = ?", slot).
-			Where("item_key = ?", itemKey), tx).Scan(ctx)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrItemNotOwned
-		}
+		stack, err := lockOwnedStack(ctx, tx, characterID, slot, itemKey)
 		if err != nil {
-			return fmt.Errorf("find sold inventory item: %w", err)
+			return err
 		}
 		var equippedCount int
 		if err := tx.NewSelect().
@@ -129,20 +120,7 @@ func (r *BunShopRepository) SellItem(
 		if equippedCount > 0 {
 			return ErrItemEquipped
 		}
-		var mutation sql.Result
-		if stack.Quantity > 1 {
-			mutation, err = tx.NewUpdate().
-				Model(stack).
-				Set("quantity = quantity - 1").
-				WherePK().Where("quantity = ?", stack.Quantity).Exec(ctx)
-		} else {
-			mutation, err = tx.NewDelete().Model(stack).WherePK().
-				Where("quantity = 1").Exec(ctx)
-		}
-		if err != nil {
-			return fmt.Errorf("remove sold inventory item: %w", err)
-		}
-		if err := requireOneRow(mutation, "sell inventory item"); err != nil {
+		if err := removeStackUnits(ctx, tx, stack, 1); err != nil {
 			return err
 		}
 		if err := ensureCharacterProgress(ctx, tx, characterID); err != nil {

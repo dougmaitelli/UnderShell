@@ -26,22 +26,11 @@ type Database struct {
 	orm *bun.DB
 }
 
-// Open connects to PostgreSQL when source is a postgres:// or postgresql://
-// URL. Every other source is treated as a SQLite filesystem path.
-func Open(source string) (*Database, error) {
-	if source == "" {
-		return nil, errors.New("database source is required")
+// OpenSQLite opens a local database file, never a PostgreSQL connection.
+func OpenSQLite(path string) (*Database, error) {
+	if path == "" || strings.Contains(path, "://") {
+		return nil, errors.New("DATABASE_PATH must be a SQLite filesystem path")
 	}
-	if isPostgreSQLURL(source) {
-		return openPostgreSQL(source)
-	}
-	if strings.Contains(source, "://") {
-		return nil, fmt.Errorf("unsupported database URL scheme %q", databaseScheme(source))
-	}
-	return openSQLite(source)
-}
-
-func openSQLite(path string) (*Database, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, fmt.Errorf("create SQLite data directory: %w", err)
 	}
@@ -70,8 +59,27 @@ func openSQLite(path string) (*Database, error) {
 	return database, nil
 }
 
-func openPostgreSQL(dsn string) (*Database, error) {
-	sqlDB := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
+// OpenPostgreSQL accepts only hierarchical PostgreSQL URLs. Do not include
+// the DSN or its parser errors in diagnostics: both can contain credentials.
+func OpenPostgreSQL(dsn string) (*Database, error) {
+	scheme, _, found := strings.Cut(dsn, "://")
+	if !found || !(strings.EqualFold(scheme, "postgres") || strings.EqualFold(scheme, "postgresql")) {
+		return nil, errors.New("DATABASE_URL must start with postgres:// or postgresql://")
+	}
+	// pgdriver silently ignores malformed query parameters via url.URL.Query.
+	if _, query, found := strings.Cut(dsn, "?"); found {
+		if _, err := url.ParseQuery(query); err != nil {
+			return nil, errors.New("invalid DATABASE_URL query parameters")
+		}
+	}
+	if strings.Contains(dsn, "#") {
+		return nil, errors.New("DATABASE_URL must not contain a fragment")
+	}
+	connector, err := pgdriver.NewDriver().OpenConnector(dsn)
+	if err != nil {
+		return nil, errors.New("invalid PostgreSQL DATABASE_URL: check URL syntax and connection options")
+	}
+	sqlDB := sql.OpenDB(connector)
 	sqlDB.SetMaxOpenConns(20)
 	sqlDB.SetMaxIdleConns(5)
 	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
@@ -91,19 +99,6 @@ func openPostgreSQL(dsn string) (*Database, error) {
 		return nil, errors.Join(err, database.Close())
 	}
 	return database, nil
-}
-
-func isPostgreSQLURL(source string) bool {
-	scheme := databaseScheme(source)
-	return scheme == "postgres" || scheme == "postgresql"
-}
-
-func databaseScheme(source string) string {
-	parsed, err := url.Parse(source)
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(parsed.Scheme)
 }
 
 func (d *Database) ORM() bun.IDB {

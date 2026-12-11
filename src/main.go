@@ -30,10 +30,17 @@ func main() {
 	}
 }
 
+func openDatabase(cfg config.Config) (*persistence.Database, error) {
+	if cfg.DatabaseURL != nil {
+		return persistence.OpenPostgreSQL(*cfg.DatabaseURL)
+	}
+	return persistence.OpenSQLite(cfg.DatabasePath)
+}
+
 func run(log *slog.Logger) (err error) {
 	cfg := config.Load()
 
-	database, err := persistence.Open(cfg.DatabaseSource())
+	database, err := openDatabase(cfg)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}

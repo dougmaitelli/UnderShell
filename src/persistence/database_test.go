@@ -11,7 +11,7 @@ import (
 )
 
 func TestEconomicConstraintsRejectInvalidDirectWrites(t *testing.T) {
-	database, err := Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,17 +82,23 @@ func TestEconomicConstraintsRejectInvalidDirectWrites(t *testing.T) {
 	}
 }
 
-func TestOpenRejectsUnsupportedDatabaseURL(t *testing.T) {
-	_, err := Open("mysql://localhost/game")
-	if err == nil || !strings.Contains(err.Error(), "unsupported database URL scheme") {
-		t.Fatalf("unsupported database error = %v", err)
+func TestOpenRejectsInvalidDatabaseURLs(t *testing.T) {
+	for _, dsn := range []string{"", "game.db", "mysql://db/game", "postgres:game",
+		"postgres://user:secret%ZZ@db/game", "postgres://db/game?sslmode=secret",
+		"postgres://db/game?sslmode=%ZZ", "postgres://db/game#secret"} {
+		if _, err := OpenPostgreSQL(dsn); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("expected a credential-safe configuration error; got %v", err)
+		}
+	}
+	if _, err := OpenSQLite("postgres://db/game"); err == nil {
+		t.Fatal("accepted a PostgreSQL URL as a SQLite path")
 	}
 }
 
 func TestOpenCreatesAndReopensCurrentSchema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "game.db")
-	database, err := Open(path)
+	database, err := OpenSQLite(path)
 	if err != nil {
 		t.Fatalf("open fresh database: %v", err)
 	}
@@ -163,7 +169,7 @@ func TestOpenCreatesAndReopensCurrentSchema(t *testing.T) {
 		t.Fatalf("close fresh database: %v", err)
 	}
 
-	database, err = Open(path)
+	database, err = OpenSQLite(path)
 	if err != nil {
 		t.Fatalf("reopen current database: %v", err)
 	}

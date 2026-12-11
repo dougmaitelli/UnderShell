@@ -18,15 +18,15 @@ import (
 )
 
 func TestPickupReceipts(t *testing.T) {
-	testPickupReceipts(t, filepath.Join(t.TempDir(), "pickup.db"), "PRAGMA busy_timeout=30")
+	testPickupReceipts(t, persistence.OpenSQLite, filepath.Join(t.TempDir(), "pickup.db"), "PRAGMA busy_timeout=30")
 }
 
 func TestPostgreSQLPickupReceipts(t *testing.T) {
-	testPickupReceipts(t, postgresTestDSN(t), "SET lock_timeout = '30ms'")
+	testPickupReceipts(t, persistence.OpenPostgreSQL, postgresTestDSN(t), "SET lock_timeout = '30ms'")
 }
 
-func testPickupReceipts(t *testing.T, source, limit string) {
-	database, err := persistence.Open(source)
+func testPickupReceipts(t *testing.T, open func(string) (*persistence.Database, error), source, limit string) {
+	database, err := open(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func (tx lostAckTx) Commit() error {
 func TestPickupLostCommitAcknowledgment(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "pickup.db")
-	database, err := persistence.Open(path)
+	database, err := persistence.OpenSQLite(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestPickupLostCommitAcknowledgment(t *testing.T) {
 
 func TestPickupCommitConstraintRollback(t *testing.T) {
 	ctx := t.Context()
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "pickup.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "pickup.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

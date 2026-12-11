@@ -15,7 +15,7 @@ import (
 )
 
 func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
-	database, err := persistence.Open(postgresTestDSN(t))
+	database, err := persistence.OpenPostgreSQL(postgresTestDSN(t))
 	if err != nil {
 		t.Fatalf("open PostgreSQL: %v", err)
 	}

@@ -17,7 +17,7 @@ import (
 
 func economyTestModel(t *testing.T) (*gameModel, *item.Definition) {
 	t.Helper()
-	db, err := persistence.Open(filepath.Join(t.TempDir(), "economy.db"))
+	db, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "economy.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

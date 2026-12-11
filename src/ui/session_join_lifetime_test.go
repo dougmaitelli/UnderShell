@@ -43,7 +43,7 @@ func joinTestModel(t *testing.T, check func(context.Context) error) *gameModel {
 	model := newGameModel(Repositories{}, manager, nil, Identity{}, &domain.Character{
 		ID: 1, Name: "Aria",
 	}, nil, t.Context())
-	db, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	db, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

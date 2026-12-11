@@ -46,7 +46,7 @@ func TestCharacterNameMigrationCollisionAndRetry(t *testing.T) {
 	if _, err := db.ExecContext(ctx, insert, 11, "ςage", "second", "user", true); err != nil {
 		t.Fatal(err)
 	}
-	if migrated, err := Open(path); err == nil {
+	if migrated, err := OpenSQLite(path); err == nil {
 		_ = migrated.Close()
 		t.Fatal("upgrade accepted two accounts with the same name identity")
 	} else if !strings.Contains(err.Error(), "Σage") || !strings.Contains(err.Error(), "ςage") {
@@ -82,7 +82,7 @@ func TestCharacterNameMigrationCollisionAndRetry(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "UPDATE characters SET name = ? WHERE id = ?", accounts[1].Name, accounts[1].ID); err != nil {
 		t.Fatal(err)
 	}
-	migrated, err := Open(path)
+	migrated, err := OpenSQLite(path)
 	if err != nil {
 		t.Fatalf("retry migration after resolving collision: %v", err)
 	}

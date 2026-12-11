@@ -12,7 +12,7 @@ import (
 )
 
 func TestSQLiteCharacterNameIdentity(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "names.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "names.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func testCharacterNameIdentity(t *testing.T, characters *BunCharacterRepository)
 }
 
 func TestCharacterIdentityAndPersistence(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestCharacterIdentityAndPersistence(t *testing.T) {
 }
 
 func TestFailedCheckpointRollsBackLocation(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

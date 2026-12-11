@@ -14,7 +14,7 @@ import (
 )
 
 // postgresTestDSN never returns the maintenance URL to application code: even
-// opening it with persistence.Open would run migrations against existing data.
+// opening it with OpenPostgreSQL would run migrations against existing data.
 func postgresTestDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("POSTGRES_TEST_DATABASE_URL")

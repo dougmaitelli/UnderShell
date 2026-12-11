@@ -29,7 +29,7 @@ func (r losePickupAck) StorePickup(ctx context.Context, id int64, receipt, key s
 }
 
 func TestInterruptedPickupSurvivesDiscardedCommandResults(t *testing.T) {
-	db, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	db, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

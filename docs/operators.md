@@ -79,8 +79,8 @@ Runtime paths and listener settings are configured with environment variables:
 | `SSH_MAX_SESSIONS` | `64` | Maximum SSH session channels across all connections, including channels that have not started a game |
 | `SSH_HANDSHAKES_PER_MINUTE_PER_IP` | `30` | Raw SSH connection attempts allowed per source IP per minute |
 | `SSH_REGISTRATIONS_PER_HOUR_PER_IP` | `5` | New-character flows allowed per source IP per hour |
-| `DATABASE_URL` | unset | PostgreSQL connection URL; takes precedence over `DATABASE_PATH` |
-| `DATABASE_PATH` | `./data/game.db` | SQLite fallback for local development and tests |
+| `DATABASE_URL` | unset | `postgres://` or `postgresql://` URL; takes precedence over `DATABASE_PATH`. Empty or invalid values stop startup without opening SQLite. |
+| `DATABASE_PATH` | `./data/game.db` | SQLite filesystem path; used only when `DATABASE_URL` is unset. |
 | `GAME_CONFIG_PATH` | `./content/game.json` | Global game configuration |
 | `AREAS_PATH` | `./content/areas` | Area definition directory |
 | `OBJECTS_PATH` | `./content/objects` | Reusable map-object definition directory |

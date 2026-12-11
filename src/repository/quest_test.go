@@ -13,7 +13,7 @@ import (
 )
 
 func TestQuestCompletionConsumesItemsAndRewardsGoldAtomically(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestQuestCompletionConsumesItemsAndRewardsGoldAtomically(t *testing.T) {
 }
 
 func TestQuestCompletionRollsBackWhenItemsAreIncomplete(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestQuestCompletionRollsBackWhenItemsAreIncomplete(t *testing.T) {
 
 func TestQuestStateAndProgressPersistAcrossDatabaseReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "game.db")
-	database, err := persistence.Open(path)
+	database, err := persistence.OpenSQLite(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestQuestStateAndProgressPersistAcrossDatabaseReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	database, err = persistence.Open(path)
+	database, err = persistence.OpenSQLite(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestQuestStateAndProgressPersistAcrossDatabaseReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	database, err = persistence.Open(path)
+	database, err = persistence.OpenSQLite(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,15 +19,15 @@ import (
 )
 
 func TestSQLiteEconomySnapshots(t *testing.T) {
-	testEconomySnapshots(t, filepath.Join(t.TempDir(), "game.db"))
+	testEconomySnapshots(t, persistence.OpenSQLite, filepath.Join(t.TempDir(), "game.db"))
 }
 
 func TestPostgreSQLEconomySnapshots(t *testing.T) {
-	testEconomySnapshots(t, postgresTestDSN(t))
+	testEconomySnapshots(t, persistence.OpenPostgreSQL, postgresTestDSN(t))
 }
 
-func testEconomySnapshots(t *testing.T, source string) {
-	database, err := persistence.Open(source)
+func testEconomySnapshots(t *testing.T, open func(string) (*persistence.Database, error), source string) {
+	database, err := open(source)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -63,7 +63,7 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 	schemaVersion := scalar("PRAGMA schema_version")
 	wantFailure := func(table string) {
 		t.Helper()
-		migrated, err := Open(path)
+		migrated, err := OpenSQLite(path)
 		if err == nil {
 			_ = migrated.Close()
 			t.Fatalf("upgraded with invalid %s data", table)
@@ -81,7 +81,7 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 	wantFailure("inventory_items")
 	exec("UPDATE inventory_items SET quantity=2 WHERE character_id=17 AND slot=4 AND quantity=0")
 
-	upgraded, err := Open(path)
+	upgraded, err := OpenSQLite(path)
 	if err != nil {
 		t.Fatalf("retry after repairing rows: %v", err)
 	}

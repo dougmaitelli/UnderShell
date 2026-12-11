@@ -13,7 +13,7 @@ import (
 type Config struct {
 	ListenAddr              string
 	HostKeyPath             string
-	DatabaseURL             string
+	DatabaseURL             *string // nil only when DATABASE_URL is unset
 	DatabasePath            string
 	GamePath                string
 	AreasPath               string
@@ -29,10 +29,9 @@ type Config struct {
 }
 
 func Load() Config {
-	return Config{
+	cfg := Config{
 		ListenAddr:              env("SSH_LISTEN_ADDR", ":2222"),
 		HostKeyPath:             env("SSH_HOST_KEY_PATH", "./data/ssh_host_ed25519"),
-		DatabaseURL:             env("DATABASE_URL"),
 		DatabasePath:            env("DATABASE_PATH", "./data/game.db"),
 		GamePath:                env("GAME_CONFIG_PATH", "./content/game.json"),
 		AreasPath:               env("AREAS_PATH", "./content/areas"),
@@ -46,6 +45,10 @@ func Load() Config {
 		SSHHandshakesPerMinute:  envInt("SSH_HANDSHAKES_PER_MINUTE_PER_IP", 30),
 		SSHRegistrationsPerHour: envInt("SSH_REGISTRATIONS_PER_HOUR_PER_IP", 5),
 	}
+	if value, set := os.LookupEnv("DATABASE_URL"); set {
+		cfg.DatabaseURL = &value
+	}
+	return cfg
 }
 
 func envInt(key string, fallback int) int {
@@ -54,16 +57,6 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	return value
-}
-
-// DatabaseSource returns the PostgreSQL URL when configured, otherwise the
-// local SQLite path. DATABASE_URL intentionally takes precedence so production
-// deployments cannot accidentally open the fallback file.
-func (c Config) DatabaseSource() string {
-	if c.DatabaseURL != "" {
-		return c.DatabaseURL
-	}
-	return c.DatabasePath
 }
 
 type Spawn struct {
@@ -102,12 +95,9 @@ func LoadGame(path string) (game Game, err error) {
 	return game, nil
 }
 
-func env(key string, fallback ...string) string {
+func env(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
 	}
-	if len(fallback) > 0 {
-		return fallback[0]
-	}
-	return ""
+	return fallback
 }

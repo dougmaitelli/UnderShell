@@ -16,7 +16,7 @@ import (
 )
 
 func TestInventoryIsCreatedAndLoadedEmpty(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestInventoryIsCreatedAndLoadedEmpty(t *testing.T) {
 }
 
 func TestAddItemStacksToLimitThenUsesNextSlot(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestInventoryStackIncrementFormatsForPostgreSQL(t *testing.T) {
 }
 
 func TestAddItemsDistributesQuantityAcrossStacks(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestAddItemsDistributesQuantityAcrossStacks(t *testing.T) {
 }
 
 func TestEquipmentAssignmentsArePersistedReplacedAndRemoved(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestEquipmentAssignmentsArePersistedReplacedAndRemoved(t *testing.T) {
 }
 
 func TestConsumeItemDecrementsThenRemovesOwnedStack(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

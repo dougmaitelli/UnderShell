@@ -631,7 +631,7 @@ func testHandler(t *testing.T) (
 	*domain.Character,
 ) {
 	t.Helper()
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

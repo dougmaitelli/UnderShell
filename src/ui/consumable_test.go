@@ -54,7 +54,7 @@ func TestPotionSettlement(t *testing.T) {
 		{"session replaced", 3, 3, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+			db, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

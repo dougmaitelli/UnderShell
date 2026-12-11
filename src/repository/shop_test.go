@@ -11,7 +11,7 @@ import (
 )
 
 func TestShopBuyAndSellUpdatesInventoryAndGoldAtomically(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestShopBuyAndSellUpdatesInventoryAndGoldAtomically(t *testing.T) {
 }
 
 func TestShopRejectsPurchaseWithoutGold(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestShopRejectsPurchaseWithoutGold(t *testing.T) {
 }
 
 func TestShopRejectsSellingEquippedItem(t *testing.T) {
-	database, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
+	database, err := persistence.OpenSQLite(filepath.Join(t.TempDir(), "game.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

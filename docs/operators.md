@@ -1,0 +1,160 @@
+# Operator guide
+
+Run the commands below from the repository root. For a first local session,
+see [Run locally](../README.md#run-locally).
+
+## Run with Docker
+
+The Compose configuration publishes host port `22` to the game server:
+
+```sh
+cp .env.example .env
+# Edit .env before starting the server.
+docker compose up --build -d
+ssh -i ~/.ssh/id_ed25519 game.example.com
+```
+
+Port `22` must be available. Keep administrative SSH on another port or address,
+or change the published port in `compose.yaml`.
+
+Compose runs PostgreSQL alongside the game. The `database-data` volume persists
+player data and the `game-data` volume persists the SSH host key. Rebuilding the
+images updates the engine and bundled content without replacing either volume.
+Neither named volume is a backup; regularly back up PostgreSQL and the SSH host
+key separately.
+
+Compose reads the PostgreSQL database, user, and password from `.env`. The real
+file is ignored by Git; `.env.example` documents the required variables. Use a
+URL-safe password because Compose also uses it to construct `DATABASE_URL`.
+
+## Configuration
+
+Runtime paths and listener settings are configured with environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SSH_LISTEN_ADDR` | `:2222` | SSH listener address |
+| `SSH_HOST_KEY_PATH` | `./data/ssh_host_ed25519` | Persistent server host key |
+| `SSH_MAX_CONNECTIONS` | `128` | Maximum concurrent pre-authenticated and authenticated TCP connections |
+| `SSH_MAX_CONNECTIONS_PER_IP` | `2` | Maximum concurrent TCP connections from one source IP |
+| `SSH_MAX_SESSIONS` | `64` | Maximum concurrent interactive SSH sessions |
+| `SSH_HANDSHAKES_PER_MINUTE_PER_IP` | `30` | Raw SSH connection attempts allowed per source IP per minute |
+| `SSH_REGISTRATIONS_PER_HOUR_PER_IP` | `5` | New-character flows allowed per source IP per hour |
+| `DATABASE_URL` | unset | PostgreSQL connection URL; takes precedence over `DATABASE_PATH` |
+| `DATABASE_PATH` | `./data/game.db` | SQLite fallback for local development and tests |
+| `GAME_CONFIG_PATH` | `./content/game.json` | Global game configuration |
+| `AREAS_PATH` | `./content/areas` | Area definition directory |
+| `OBJECTS_PATH` | `./content/objects` | Reusable map-object definition directory |
+| `ITEMS_PATH` | `./content/items` | Item definition directory |
+| `ENEMIES_PATH` | `./content/enemies` | Enemy definition directory |
+| `QUESTS_PATH` | `./content/quests` | Quest definition directory |
+
+Admission counters are retained in memory for monitoring integrations, while
+rejected connections are logged immediately. Limits use the TCP peer address.
+When deploying behind a proxy, use a TCP-aware rate-limiting proxy as the primary
+edge defense and ensure its connection limits account for the fact that the game
+sees the proxy as the peer; PROXY protocol addresses are not currently consumed
+by UnderShell.
+
+For example:
+
+```sh
+SSH_LISTEN_ADDR=:2022 \
+DATABASE_PATH=./data/development.db \
+GAME_CONFIG_PATH=./my-game/game.json \
+AREAS_PATH=./my-game/areas \
+OBJECTS_PATH=./my-game/objects \
+ITEMS_PATH=./my-game/items \
+ENEMIES_PATH=./my-game/enemies \
+QUESTS_PATH=./my-game/quests \
+make run
+```
+
+This makes it possible to run a custom game without modifying or replacing the
+engine source.
+
+## Persistence and identity
+
+Local development uses `data/game.db`, while the Compose production deployment
+uses PostgreSQL through `DATABASE_URL`. Both backends run the same Bun
+migrations and repositories. Persistent state includes characters, roles,
+positions, progression, inventories, equipment, gold, bans, and quests.
+
+On upgrade, if two existing character names match under Unicode case folding
+(`Σcout` and `ςcout`, for example), migration stops rather than merging accounts.
+Back up the database, rename one of the reported characters by ID while the
+server is stopped, then restart. Keep both characters' IDs and SSH keys intact.
+
+The economic-constraints upgrade rejects invalid saved values: level must be
+at least 1; experience, skill points, attack, defense, vitality, and gold must
+be nonnegative; item stacks must contain at least one unit. If startup reports
+a violation, stop the server, back up the database, correct the reported
+progress row or inventory slot, and restart. The migration does not clamp
+stats or discard items.
+
+The default runtime directory also contains `ssh_host_ed25519`, the SSH server
+identity presented to clients. Back up the database and host key. Replacing the
+host key causes returning clients to receive a host-identity warning.
+
+Password authentication and SSH forwarding are disabled. The SHA-256
+fingerprint of a client's public key identifies its character; the server never
+receives or stores client private keys. A newer connection using the same
+character key disconnects the older session.
+Reconnecting resumes the latest position and progression even if a save is
+still in flight. A normal server shutdown waits for accepted saves and reports
+an error if it cannot persist them.
+Disconnecting during login removes only that session, not a newer connection.
+If a pickup is interrupted, a committed item stays in inventory; if the save
+fails, the drop returns to its original spot in the running world.
+Unclaimed drops expire after five minutes. Each area holds at most 128 ground
+drops; when full, the oldest is removed to make room. A failed pickup returns
+the item with a fresh five-minute lifetime.
+
+## Staff commands
+
+Commands can be entered in the running server's standard-input console or in
+the in-game chat by an online character with the `moderator` or `admin` role.
+Every command must begin with `/`.
+
+| Command | Effect |
+|---|---|
+| `/exp <amount> [player]` | Grant experience |
+| `/lvl <amount> [player]` | Grant levels and their skill points |
+| `/item <item> <quantity> [player]` | Add an item to the inventory |
+| `/tp <area> [player]` | Move a player to an area's spawn |
+| `/tpTo <destination-player> [player]` | Move a player to another player |
+| `/promote <player> [moderator\|admin]` | Promote a player to moderator or admin; admin-only |
+| `/kick <player>` | Disconnect an online player |
+| `/ban <player>` | Permanently ban an account; admin-only |
+| `/unban <player>` | Remove a permanent account ban; admin-only |
+| `/m <message>` | Broadcast a yellow Server message |
+| `/maintenance <on\|off>` | Allow new connections from staff only |
+
+The final `player` argument can be omitted in chat, in which case the command
+targets its sender. It is required in the server console. Character names use
+the same Unicode case-insensitive match at registration and in commands. Area
+and item names are also case-insensitive. Quote names containing spaces:
+
+```text
+/item "Health Potion" 5 "Doug M"
+/tp "Crystal Grotto" "Doug M"
+```
+
+Item and area IDs can be used instead of their display names. Moderators can
+run the gameplay commands and `/kick`, but cannot kick administrators. Only
+administrators and the trusted server console can use `/promote`, `/ban`, and
+`/unban`. Both staff roles and the console can use `/m`; announcements appear
+in every player's chat as a fully yellow `Server` line.
+
+`/promote <player>` promotes to moderator by default. Pass `admin` explicitly
+to promote a user or moderator to administrator.
+
+Both staff roles and the console can toggle maintenance mode. Enabling it keeps
+current sessions connected but refuses new user and character-creation
+sessions. Moderator and administrator accounts can still connect. Maintenance
+mode is runtime state and starts disabled after a server restart.
+
+Bans are stored against the character account identified by its SSH key and
+survive disconnects and server restarts. `/ban` and `/unban` accept offline
+character names; the other player-targeting commands require their target to
+be online. A ban also applies to a login already in progress.

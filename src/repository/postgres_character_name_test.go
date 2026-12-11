@@ -2,7 +2,6 @@ package repository
 
 import (
 	"database/sql"
-	"os"
 	"strings"
 	"testing"
 
@@ -16,21 +15,9 @@ import (
 )
 
 func TestPostgreSQLCharacterNameIdentity(t *testing.T) {
-	dsn := os.Getenv("POSTGRES_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("POSTGRES_TEST_DATABASE_URL is not set")
-	}
-	// Run the real DDL against the connection's private temporary schema.
-	// Nothing permanent is visible, including the game's migration history.
-	driver := pgdriver.NewConnector(pgdriver.WithDSN(dsn), pgdriver.WithConnParams(map[string]any{"search_path": "pg_temp"}))
-	sqlDB := sql.OpenDB(driver)
-	sqlDB.SetMaxOpenConns(1)
+	sqlDB := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(postgresTestDSN(t))))
 	db := bun.NewDB(sqlDB, pgdialect.New())
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Errorf("close PostgreSQL: %v", err)
-		}
-	})
+	closeDatabase(t, db)
 	ctx := t.Context()
 	legacy := migrate.NewMigrations()
 	legacy.Add(migrations.Migrations.Sorted()[0])

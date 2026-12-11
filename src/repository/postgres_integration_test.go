@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,20 +15,11 @@ import (
 )
 
 func TestPostgreSQLConcurrentEconomicTransitions(t *testing.T) {
-	dsn := os.Getenv("POSTGRES_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("POSTGRES_TEST_DATABASE_URL is not set")
-	}
-	database, err := persistence.Open(dsn)
+	database, err := persistence.Open(postgresTestDSN(t))
 	if err != nil {
 		t.Fatalf("open PostgreSQL: %v", err)
 	}
 	closeDatabase(t, database)
-	if _, err := database.ORM().ExecContext(
-		context.Background(), "TRUNCATE TABLE characters CASCADE",
-	); err != nil {
-		t.Fatalf("reset PostgreSQL test data: %v", err)
-	}
 
 	t.Run("checkpoint and first purchase", func(t *testing.T) {
 		ctx := context.Background()

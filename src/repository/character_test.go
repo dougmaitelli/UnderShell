@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"testing"
 
@@ -252,7 +253,7 @@ func TestFailedCheckpointRollsBackLocation(t *testing.T) {
 	}
 }
 
-func closeDatabase(t *testing.T, database *persistence.Database) {
+func closeDatabase(t *testing.T, database io.Closer) {
 	t.Helper()
 	t.Cleanup(func() {
 		if err := database.Close(); err != nil {

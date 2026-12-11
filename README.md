@@ -75,6 +75,18 @@ make build
 ./bin/sshrpg
 ```
 
+To run the PostgreSQL integration tests, use a test cluster and a role with
+`CREATEDB` (superuser is not required):
+
+```sh
+POSTGRES_TEST_DATABASE_URL='postgres://tester@localhost/postgres' make test-postgres
+```
+
+The URL names a **maintenance database**, not a database to reset. Each test
+creates a randomly named database from `template0`, runs its migrations and
+queries there, and drops only that database on cleanup. Do not grant `CREATEDB`
+to your game server role for this purpose.
+
 ## Staff commands
 
 Commands can be entered in the running server's standard-input console or in

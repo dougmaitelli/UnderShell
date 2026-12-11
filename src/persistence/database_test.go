@@ -41,6 +41,8 @@ func TestEconomicConstraintsRejectInvalidDirectWrites(t *testing.T) {
 	invalidProgressUpdates := []string{
 		"level = 0", "experience = -1", "skill_points = -1",
 		"attack = -1", "defense = -1", "vitality = -1", "gold = -1",
+		"level = 1.5", "experience = 'many'", "skill_points = x'01'",
+		"attack = 0.5", "defense = 'high'", "vitality = 1.5", "gold = 0.5",
 	}
 	for _, assignment := range invalidProgressUpdates {
 		_, err := database.orm.NewUpdate().
@@ -59,14 +61,14 @@ func TestEconomicConstraintsRejectInvalidDirectWrites(t *testing.T) {
 	if _, err := database.orm.NewInsert().Model(validItem).Exec(ctx); err != nil {
 		t.Fatalf("insert valid inventory item: %v", err)
 	}
-	for _, quantity := range []int{0, -1} {
+	for _, quantity := range []any{0, -1, "unknown", 1.5, []byte{1}} {
 		_, err := database.orm.NewUpdate().
 			Model((*entity.InventoryItem)(nil)).
 			Set("quantity = ?", quantity).
 			Where("character_id = 1 AND slot = 1").
 			Exec(ctx)
 		if err == nil {
-			t.Fatalf("database accepted inventory quantity %d", quantity)
+			t.Fatalf("database accepted inventory quantity %v", quantity)
 		}
 	}
 

@@ -10,7 +10,22 @@ import (
 	"github.com/uptrace/bun"
 )
 
-func migrateSQLiteEconomicChecks(ctx context.Context, db *bun.DB) (err error) {
+func migrateSQLiteEconomicChecks(ctx context.Context, db *bun.DB) error {
+	return rebuildSQLiteTables(ctx, db, func(ctx context.Context, tx bun.Tx) error {
+		if err := validateEconomicRows(ctx, tx); err != nil {
+			return err
+		}
+		if err := addSQLiteChecks(ctx, tx, "character_progress", progressBounds); err != nil {
+			return fmt.Errorf("add economic checks to character_progress: %w", err)
+		}
+		if err := addSQLiteChecks(ctx, tx, "inventory_items", []string{quantityBound}); err != nil {
+			return fmt.Errorf("add economic checks to inventory_items: %w", err)
+		}
+		return nil
+	})
+}
+
+func rebuildSQLiteTables(ctx context.Context, db *bun.DB, rebuild func(context.Context, bun.Tx) error) (err error) {
 	// These PRAGMAs belong to a connection, not a transaction. In particular,
 	// changing foreign_keys inside the transaction would silently do nothing:
 	// dropping inventory_items would then cascade to character_equipment.
@@ -39,19 +54,8 @@ func migrateSQLiteEconomicChecks(ctx context.Context, db *bun.DB) (err error) {
 		return err
 	}
 	return conn.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := validateEconomicRows(ctx, tx); err != nil {
+		if err := rebuild(ctx, tx); err != nil {
 			return err
-		}
-		for _, t := range []struct {
-			name   string
-			bounds []string
-		}{
-			{"character_progress", progressBounds},
-			{"inventory_items", []string{quantityBound}},
-		} {
-			if err := addSQLiteChecks(ctx, tx, t.name, t.bounds); err != nil {
-				return fmt.Errorf("add economic checks to %s: %w", t.name, err)
-			}
 		}
 		var broken bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {

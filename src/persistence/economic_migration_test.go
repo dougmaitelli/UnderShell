@@ -23,19 +23,23 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 	}
 	db := bun.NewDB(sqlDB, sqlitedialect.New())
 	t.Cleanup(func() { _ = db.Close() })
-	legacy := migrate.NewMigrations()
-	for _, m := range migrations.Migrations.Sorted() {
-		if m.Name < "202612100002" {
-			legacy.Add(m)
+	migrateBefore := func(version string) {
+		t.Helper()
+		legacy := migrate.NewMigrations()
+		for _, m := range migrations.Migrations.Sorted() {
+			if m.Name < version {
+				legacy.Add(m)
+			}
+		}
+		versions := migrate.NewMigrator(db, legacy, migrate.WithMarkAppliedOnSuccess(true))
+		if err := versions.Init(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := versions.Migrate(ctx); err != nil {
+			t.Fatal(err)
 		}
 	}
-	versions := migrate.NewMigrator(db, legacy, migrate.WithMarkAppliedOnSuccess(true))
-	if err := versions.Init(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := versions.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	migrateBefore("202612100002")
 	exec := func(stmt string) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
@@ -61,7 +65,7 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 	exec(`CREATE VIEW equipped_items AS SELECT e.character_id, e.equipment_slot, i.item_key, i.quantity
 		FROM character_equipment e JOIN inventory_items i ON i.character_id=e.character_id AND i.slot=e.inventory_slot`)
 	schemaVersion := scalar("PRAGMA schema_version")
-	wantFailure := func(table string) {
+	wantFailure := func(table string, details ...string) {
 		t.Helper()
 		migrated, err := OpenSQLite(path)
 		if err == nil {
@@ -70,6 +74,11 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), table) || !strings.Contains(err.Error(), "17") {
 			t.Fatalf("upgrade did not identify invalid %s row: %v", table, err)
+		}
+		for _, detail := range details {
+			if !strings.Contains(err.Error(), detail) {
+				t.Fatalf("missing %q in migration diagnostic: %v", detail, err)
+			}
 		}
 		if got := scalar("PRAGMA schema_version"); got != schemaVersion {
 			t.Fatalf("failed upgrade changed schema version from %d to %d", schemaVersion, got)
@@ -80,6 +89,19 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 	exec("INSERT INTO inventory_items VALUES (17, 4, 'potion', 0)")
 	wantFailure("inventory_items")
 	exec("UPDATE inventory_items SET quantity=2 WHERE character_id=17 AND slot=4 AND quantity=0")
+
+	// Reproduce a database already marked current by the range-only release.
+	migrateBefore("202612100005")
+	schemaVersion = scalar("PRAGMA schema_version")
+	exec("UPDATE character_progress SET gold=83.5 WHERE character_id=17")
+	exec("UPDATE inventory_items SET quantity='unknown' WHERE character_id=17 AND slot=4")
+	exec("UPDATE inventories SET revision=0.5 WHERE character_id=17")
+	wantFailure("character_progress", "gold")
+	exec("UPDATE character_progress SET gold=83 WHERE character_id=17 AND gold=83.5")
+	wantFailure("inventory_items", "quantity", "slot 4")
+	exec("UPDATE inventory_items SET quantity=2 WHERE character_id=17 AND slot=4 AND quantity='unknown'")
+	wantFailure("inventories", "revision")
+	exec("UPDATE inventories SET revision=0 WHERE character_id=17 AND revision=0.5")
 
 	upgraded, err := OpenSQLite(path)
 	if err != nil {
@@ -107,6 +129,9 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 		"UPDATE character_progress SET gold=-1 WHERE character_id=17",
 		"INSERT INTO inventory_items VALUES (18, 1, 'other', -1)",
 		"UPDATE inventory_items SET quantity=0 WHERE character_id=17 AND slot=3",
+		"UPDATE character_progress SET gold=0.5 WHERE character_id=17",
+		"INSERT INTO inventory_items VALUES (18, 1, 'other', 'unknown')",
+		"UPDATE inventories SET revision=1.5 WHERE character_id=17",
 		"INSERT INTO inventory_items VALUES (17, 5, 'steel_sword', 1)", // custom unique index
 	} {
 		if _, err := upgraded.sql.ExecContext(ctx, stmt); err == nil {
@@ -131,7 +156,7 @@ func TestSQLiteLegacyEconomicMigration(t *testing.T) {
 
 	// Simulate a restart after DDL committed but before Bun recorded it.
 	exec("UPDATE inventories SET revision=7 WHERE character_id=17")
-	exec("DELETE FROM bun_migrations WHERE name IN ('202612100002','202612100004')")
+	exec("DELETE FROM bun_migrations WHERE name IN ('202612100002','202612100004','202612100005')")
 	schemaVersion = scalar("PRAGMA schema_version")
 	if err := upgraded.applyMigrations(ctx); err != nil {
 		t.Fatal(err)

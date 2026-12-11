@@ -130,10 +130,11 @@ server is stopped, then restart. Keep both characters' IDs and SSH keys intact.
 
 The economic-constraints upgrade rejects invalid saved values: level must be
 at least 1; experience, skill points, attack, defense, vitality, and gold must
-be nonnegative; item stacks must contain at least one unit. If startup reports
-a violation, stop the server, back up the database, correct the reported
-progress row or inventory slot, and restart. The migration does not clamp
-stats or discard items.
+be nonnegative; item stacks must contain at least one unit. On SQLite these
+fields and the inventory revision must also be stored as integers. If startup
+reports a violation, stop the server, back up the database, correct the
+reported character row or inventory slot, and restart. The migration does
+not round fractional gold, guess a stack count, or discard items.
 
 The maximum character level is 1,000. XP beyond the cap is discarded; `/lvl`
 rejects the whole grant if it would overshoot. If an imported or older save is

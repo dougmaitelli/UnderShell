@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"sshrpg/src/config"
 	"sshrpg/src/enemy"
 	"sshrpg/src/item"
 	"sshrpg/src/npc"
@@ -88,8 +89,13 @@ func TestBundledConfigurationIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if areas == nil {
-		t.Fatal("bundled areas were not loaded")
+	game, err := config.LoadGame(filepath.Join("..", "..", "content", "game.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawn := game.DefaultSpawn
+	if err := areas.SetDefaultSpawn(spawn.AreaID, Point{X: spawn.X, Y: spawn.Y}); err != nil {
+		t.Fatalf("bundled default spawn: %v", err)
 	}
 }
 

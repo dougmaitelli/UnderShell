@@ -121,6 +121,9 @@ func (m *Manager) JoinContext(ctx context.Context, player Player) (Session, erro
 }
 
 func (m *Manager) join(ctx context.Context, player Player, state *domain.Economy) (Session, error) {
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
 	var save *characterSave
 	if m.saves != nil {
 		var err error
@@ -131,22 +134,26 @@ func (m *Manager) join(ctx context.Context, player Player, state *domain.Economy
 	} else if player.Level > domain.MaxCharacterLevel {
 		return Session{}, fmt.Errorf("character %d level %d exceeds maximum %d", player.ID, player.Level, domain.MaxCharacterLevel)
 	}
-	reply := make(chan Session, 1)
+	reply := make(chan joinResult, 1)
+	var err error
 	select {
-	case m.events <- joinRequest{player: player, save: save, state: state, reply: reply}:
-		// The world now owns the pin and releases it when membership ends.
-		return <-reply, nil
+	case m.events <- joinRequest{ctx: ctx, player: player, save: save, state: state, reply: reply}:
+		// After handoff, the actor decides. Do not abandon an admitted session
+		// if cancellation races its reply: teardown needs the accepted token.
+		result := <-reply
+		if result.err == nil {
+			return result.session, nil // Membership now owns the checkpoint pin.
+		}
+		err = result.err
 	case <-ctx.Done():
-		if save != nil {
-			save.release()
-		}
-		return Session{}, ctx.Err()
+		err = ctx.Err()
 	case <-m.done:
-		if save != nil {
-			save.release()
-		}
-		return Session{}, ErrWorldClosed
+		err = ErrWorldClosed
 	}
+	if save != nil {
+		save.release()
+	}
+	return Session{}, err
 }
 
 func (m *Manager) Move(id int64, token string, dx, dy int) Player {

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sshrpg/src/domain"
@@ -49,6 +50,66 @@ func (s *checkpointMemory) SaveCheckpoint(ctx context.Context, _ int64, state do
 	defer s.mu.Unlock()
 	s.stored = state
 	return nil
+}
+
+func TestCanceledReconnectKeepsOriginalSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		initial := domain.CharacterCheckpoint{AreaID: "meadow", X: 1, Y: 1, Level: 1}
+		store := &checkpointMemory{stored: initial}
+		m := NewPersistent(testAreas(t), nil, nil, nil, store)
+		defer closeTestWorld(t, m)
+		p := Player{ID: 1, Name: "Aria"}
+		original := joinTestPlayer(t, m, p)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if s, err := m.JoinContext(ctx, p); !errors.Is(err, context.Canceled) || s.Token != "" {
+			t.Fatalf("pre-canceled reconnect: token %q, err %v", s.Token, err)
+		}
+
+		// Pause at the channel handoff, before the real actor decides membership.
+		// Both requests have already acquired a pin on the original checkpoint.
+		gate := &Manager{events: make(chan any), saves: m.saves, done: m.done}
+		for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			result := make(chan joinResult, 1)
+			go func() {
+				s, err := gate.JoinContext(ctx, p)
+				result <- joinResult{session: s, err: err}
+			}()
+			req := <-gate.events
+			if want == context.Canceled {
+				cancel()
+			}
+			<-ctx.Done()
+			m.events <- req
+			got := <-result
+			cancel()
+			if !errors.Is(got.err, want) || got.session.Token != "" {
+				t.Fatalf("reconnect after handoff: token %q, err %v; want %v", got.session.Token, got.err, want)
+			}
+		}
+		if _, ok := m.AuthenticatedRole(p.ID, original.Token); !ok {
+			t.Fatal("original token no longer authorizes the player")
+		}
+		select {
+		case reason := <-original.Kicked:
+			t.Fatalf("original terminal was kicked: %q", reason)
+		default:
+		}
+		if err := m.Leave(p.ID, original.Token); err != nil {
+			t.Fatal(err)
+		}
+		// A rejected pin must not keep the cached checkpoint alive after logout.
+		initial.Level = 2
+		if err := store.SaveCheckpoint(t.Context(), p.ID, initial); err != nil {
+			t.Fatal(err)
+		}
+		retry := joinTestPlayer(t, m, p)
+		if got := receiveSnapshot(t, retry.Updates).Players[0].Level; got != initial.Level {
+			t.Fatalf("fresh login loaded cached level %d, want %d", got, initial.Level)
+		}
+	})
 }
 
 func TestCheckpointOrdersMutationsAcrossReconnectAndShutdown(t *testing.T) {

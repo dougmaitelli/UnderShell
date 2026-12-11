@@ -108,8 +108,9 @@ host key causes returning clients to receive a host-identity warning.
 
 Password authentication and SSH forwarding are disabled. The SHA-256
 fingerprint of a client's public key identifies its character; the server never
-receives or stores client private keys. A newer connection using the same
-character key disconnects the older session.
+receives or stores client private keys. A connection using the same character
+key replaces the older session only when admitted. If the reconnect is
+canceled or times out before admission, the original player stays online.
 Reconnecting resumes the latest position and progression even if a save is
 still in flight. A normal server shutdown waits for accepted saves and reports
 an error if it cannot persist them.

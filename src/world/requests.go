@@ -1,15 +1,23 @@
 package world
 
 import (
+	"context"
+
 	"sshrpg/src/domain"
 	"sshrpg/src/item"
 )
 
 type joinRequest struct {
+	ctx    context.Context
 	player Player
 	save   *characterSave
 	state  *domain.Economy
-	reply  chan Session
+	reply  chan joinResult
+}
+
+type joinResult struct {
+	session Session
+	err     error
 }
 
 type moveRequest struct {

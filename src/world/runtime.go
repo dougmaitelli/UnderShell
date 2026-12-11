@@ -90,7 +90,12 @@ func (s *runtimeState) finishPickup(pickup pickupCompletion) {
 func (s *runtimeState) handle(event any) {
 	switch request := event.(type) {
 	case joinRequest:
-		request.reply <- s.players.join(request.player, request.save, request.state, s.chat.history, s.snapshot)
+		// Admission takes effect here, not when the caller sends the request.
+		if err := request.ctx.Err(); err != nil {
+			request.reply <- joinResult{err: err}
+			return
+		}
+		request.reply <- joinResult{session: s.players.join(request.player, request.save, request.state, s.chat.history, s.snapshot)}
 	case moveRequest:
 		player := s.players.authenticated(request.id, request.token)
 		if player == nil {

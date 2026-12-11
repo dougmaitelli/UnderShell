@@ -603,3 +603,15 @@ go vet ./...
 
 The repository tests engine behavior and validation rather than asserting that
 specific bundled areas, enemies, items, or quests exist.
+
+## License
+
+The UnderShell engine (`src/`) and its build scripts are licensed under the
+[GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`).
+If you modify the engine and let people play over SSH, you must prominently
+offer those players the corresponding source of your modified version at no charge.
+
+Worlds, maps, quests, dialogue, and artwork you create independently can stay
+private or use a license of your choice. Loading them into UnderShell does not
+put them under the engine license. The bundled example world (`content/`) and
+project artwork (`docs/assets/`) are not licensed for reuse by this engine license.

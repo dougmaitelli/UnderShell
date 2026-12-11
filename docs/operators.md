@@ -114,8 +114,14 @@ Reconnecting resumes the latest position and progression even if a save is
 still in flight. A normal server shutdown waits for accepted saves and reports
 an error if it cannot persist them.
 Disconnecting during login removes only that session, not a newer connection.
-If a pickup is interrupted, a committed item stays in inventory; if the save
-fails, the drop returns to its original spot in the running world.
+If a pickup loses its database acknowledgment, the server checks the unique
+receipt written with the inventory credit. A credited item stays in inventory.
+The drop returns to its original spot only after the server confirms it was not
+credited. While the database is unreachable, the running world keeps an
+uncertain drop off the ground and retries independently of the player's SSH
+session. Ground drops do not survive a server restart.
+Receipt rows are durable. If you need to prune `pickup_receipts`, do so only
+with all game servers stopped and their database transactions finished.
 Unclaimed drops expire after five minutes. Each area holds at most 128 ground
 drops; when full, the oldest is removed to make room. A failed pickup returns
 the item with a fresh five-minute lifetime.

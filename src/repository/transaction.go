@@ -11,6 +11,12 @@ import (
 
 const economicTransactionAttempts = 3
 
+// Preserve the phase of failure without hiding the database/driver error.
+type transactionCommitError struct{ err error }
+
+func (e *transactionCommitError) Error() string { return "commit transaction: " + e.err.Error() }
+func (e *transactionCommitError) Unwrap() error { return e.err }
+
 // runEconomicTransaction retries only PostgreSQL serialization failures and
 // deadlocks. The whole transaction is replayed; individual statements are
 // never retried after their transaction has been aborted.
@@ -27,7 +33,9 @@ func runEconomicTransaction(
 		}
 		err = fn(tx)
 		if err == nil {
-			err = tx.Commit()
+			if commitErr := tx.Commit(); commitErr != nil {
+				err = &transactionCommitError{commitErr}
+			}
 		}
 		if err != nil {
 			_ = tx.Rollback()

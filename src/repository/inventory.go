@@ -17,6 +17,8 @@ type InventoryRepository interface {
 	FindOrCreate(context.Context, int64) (*domain.Inventory, error)
 	AddItem(context.Context, int64, string, int) (*domain.Inventory, error)
 	AddItems(context.Context, int64, string, int, int) (*domain.Inventory, error)
+	StorePickup(ctx context.Context, characterID int64, receipt, itemKey string, maxStack int) (*domain.Inventory, error)
+	ResolvePickup(ctx context.Context, receipt string) (credited bool, err error)
 	ConsumeItem(context.Context, int64, int, string) (*domain.Inventory, error)
 	Equip(context.Context, int64, int, string, string) (*domain.Inventory, error)
 	Unequip(context.Context, int64, string) (*domain.Inventory, error)

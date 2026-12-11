@@ -2,10 +2,13 @@ package world
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"sshrpg/src/domain"
 )
 
 func testPickupDrop(t *testing.T, manager *Manager) (Session, GroundItem) {
@@ -27,7 +30,7 @@ func assertPickupMiss(t *testing.T, manager *Manager, id int64, token string) {
 	err := manager.Pickup(id, token, func(PickupItem) error {
 		t.Error("store called without an eligible drop")
 		return nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("pickup miss: %v", err)
 	}
@@ -52,7 +55,7 @@ func holdPickup(t *testing.T, manager *Manager, token string, storeErr error) (P
 			case <-time.After(5 * time.Second):
 				return errors.New("timed out waiting for the world during storage")
 			}
-		})
+		}, nil)
 		finished <- err
 	}()
 	select {
@@ -73,7 +76,7 @@ func TestPickupStoresExclusivelyOutsideActor(t *testing.T) {
 	assertPickupMiss(t, manager, 3, distant.Token)
 
 	drop, finish := holdPickup(t, manager, picker.Token, nil)
-	if drop.ItemKey != original.Item.ID || drop.MaxStack != original.Item.MaxStack {
+	if drop.Receipt == "" || drop.ItemKey != original.Item.ID || drop.MaxStack != original.Item.MaxStack {
 		t.Fatalf("store received wrong drop: %#v", drop)
 	}
 	if drops := receiveSnapshot(t, nearby.Updates).Drops; len(drops) != 0 {
@@ -128,7 +131,7 @@ func TestPickupFailureRestoresOriginalAfterSessionEnds(t *testing.T) {
 				t.Fatalf("rollback changed drop: %#v, definition: %#v", got, got.Item)
 			}
 			stored := 0
-			err := manager.Pickup(2, nearby.Token, func(PickupItem) error { stored++; return nil })
+			err := manager.Pickup(2, nearby.Token, func(PickupItem) error { stored++; return nil }, nil)
 			if err != nil || stored != 1 {
 				t.Fatalf("picking up rolled-back drop: stored %d, error %v", stored, err)
 			}
@@ -154,7 +157,7 @@ func TestPickupSettlesBeforeWorldClose(t *testing.T) {
 		if err := manager.Pickup(1, picker.Token, func(PickupItem) error {
 			t.Error("new pickup entered storage during shutdown")
 			return nil
-		}); !errors.Is(err, ErrWorldClosed) {
+		}, nil); !errors.Is(err, ErrWorldClosed) {
 			t.Fatalf("pickup during shutdown error = %v", err)
 		}
 		if err := finish(); !errors.Is(err, full) {
@@ -164,4 +167,146 @@ func TestPickupSettlesBeforeWorldClose(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestPickupResolvesLostAcknowledgement(t *testing.T) {
+	for _, credited := range []bool{false, true} {
+		t.Run(fmt.Sprintf("credited=%t", credited), func(t *testing.T) {
+			manager := newSlimeWorld(t)
+			picker, _ := testPickupDrop(t, manager)
+			ambiguous := fmt.Errorf("lost acknowledgement: %w", domain.ErrPickupUncertain)
+			var receipt string
+			err := manager.Pickup(1, picker.Token, func(item PickupItem) error {
+				receipt = item.Receipt
+				return ambiguous
+			}, func(key string) (bool, error) {
+				if key == "" || key != receipt {
+					t.Fatalf("resolved receipt %q, stored %q", key, receipt)
+				}
+				return credited, nil
+			})
+			if (err == nil) != credited || errors.Is(err, domain.ErrPickupUncertain) {
+				t.Fatalf("credited=%t, pickup returned %v", credited, err)
+			}
+			reclaimed := false
+			err = manager.Pickup(1, picker.Token, func(item PickupItem) error {
+				reclaimed = true
+				if item.Receipt == "" || item.Receipt == receipt {
+					t.Fatalf("reclaim without a fresh receipt: %q", item.Receipt)
+				}
+				return nil
+			}, nil)
+			if reclaimed == credited || err != nil {
+				t.Fatalf("credited=%t, reclaimed=%t, error=%v", credited, reclaimed, err)
+			}
+			assertPickupMiss(t, manager, 1, picker.Token)
+		})
+	}
+}
+
+func TestPickupRetriesUnavailableResolverAfterDisconnect(t *testing.T) {
+	for _, credited := range []bool{false, true} {
+		t.Run(fmt.Sprintf("credited=%t", credited), func(t *testing.T) { testPickupRetry(t, credited) })
+	}
+}
+
+func testPickupRetry(t *testing.T, credited bool) {
+	synctest.Test(t, func(t *testing.T) {
+		manager := newSlimeWorld(t)
+		picker, _ := testPickupDrop(t, manager)
+		nearby := joinTestPlayer(t, manager, Player{ID: 2, Name: "Rowan", AreaID: "meadow", X: 1, Y: 1})
+		ambiguous := fmt.Errorf("lost acknowledgement: %w", domain.ErrPickupUncertain)
+		var receipt string
+		var attempts int
+		resolving := make(chan struct{})
+		release := make(chan struct{})
+		resume := sync.OnceFunc(func() { close(release) })
+		defer resume()
+		err := manager.Pickup(1, picker.Token, func(item PickupItem) error {
+			receipt = item.Receipt
+			return ambiguous
+		}, func(key string) (bool, error) {
+			if key == "" || key != receipt {
+				t.Errorf("resolved receipt %q, stored %q", key, receipt)
+			}
+			attempts++
+			if attempts <= 2 {
+				return false, errors.New("database offline")
+			}
+			close(resolving)
+			select {
+			case <-release:
+			case <-time.After(5 * time.Second):
+				t.Error("world stopped responding during resolution")
+			}
+			return credited, nil
+		})
+		if err != ambiguous {
+			t.Fatalf("pending pickup returned %v, want original store error", err)
+		}
+		if err := manager.Leave(1, picker.Token); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-resolving:
+		case <-time.After(time.Minute):
+			t.Fatal("still not retrying the unresolved claim")
+		}
+		// A blocked resolver must neither block the actor nor expose the drop.
+		assertPickupMiss(t, manager, 2, nearby.Token)
+		resume()
+		synctest.Wait()
+		reclaimed := false
+		err = manager.Pickup(2, nearby.Token, func(PickupItem) error { reclaimed = true; return nil }, nil)
+		if err != nil || reclaimed == credited {
+			t.Fatalf("resolved after disconnect: credited=%t, reclaimed=%t, error=%v", credited, reclaimed, err)
+		}
+		assertPickupMiss(t, manager, 2, nearby.Token)
+	})
+}
+
+func TestPickupCloseWhileResolverUnavailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager := newSlimeWorld(t)
+		picker, _ := testPickupDrop(t, manager)
+		available := make(chan struct{})
+		defer close(available)
+		err := manager.Pickup(1, picker.Token, func(PickupItem) error {
+			return domain.ErrPickupUncertain
+		}, func(string) (bool, error) {
+			select {
+			case <-available:
+				return true, nil
+			default:
+				return false, errors.New("database offline")
+			}
+		})
+		if !errors.Is(err, domain.ErrPickupUncertain) {
+			t.Fatalf("pending pickup returned %v", err)
+		}
+		closed := make(chan error, 1)
+		go func() { closed <- manager.Close() }()
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Minute):
+			t.Fatal("Close waited for the database to come back online")
+		}
+	})
+}
+
+func TestPickupPanicIsNotRollback(t *testing.T) {
+	manager := newSlimeWorld(t)
+	picker, _ := testPickupDrop(t, manager)
+	func() {
+		defer func() {
+			if got := recover(); got != "store panic" {
+				t.Fatalf("expected store panic, got %v", got)
+			}
+		}()
+		_ = manager.Pickup(1, picker.Token, func(PickupItem) error { panic("store panic") }, nil)
+	}()
+	assertPickupMiss(t, manager, 1, picker.Token)
 }

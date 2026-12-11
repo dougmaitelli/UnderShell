@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"sshrpg/src/domain"
 	"sshrpg/src/enemy"
@@ -154,11 +155,18 @@ func (m *Manager) Attack(id int64, token string) AttackResult {
 	return result
 }
 
-// Pickup exclusively claims a nearby drop and calls store outside the world
-// actor. Store must return nil only after committing the item, and an error
-// only if it did not commit. Close waits for accepted pickups, so store must
-// finish without waiting for Close. A miss does not call store.
-func (m *Manager) Pickup(id int64, token string, store func(PickupItem) error) error {
+// Pickup claims a nearby drop and invokes neither callback on a miss. Store
+// runs once, outside the actor. It must atomically credit the item with its
+// receipt, returning nil on commit, domain.ErrPickupUncertain (possibly
+// wrapped) on an unknown commit outcome, or another error on rollback.
+//
+// Resolve must fence the original write before reporting (false, nil);
+// (true, nil) confirms the credit. On a resolver error the drop remains
+// claimed, Pickup returns the uncertain store error, and the world retries
+// resolve until a verdict or shutdown. A synchronous verdict returns nil on
+// credit or a non-uncertain error on rollback. Both callbacks must be bounded
+// and must not wait for Close. Resolve can outlive Pickup and the session.
+func (m *Manager) Pickup(id int64, token string, store func(PickupItem) error, resolve func(receipt string) (bool, error)) error {
 	select {
 	case <-m.done:
 		return ErrWorldClosed
@@ -175,20 +183,69 @@ func (m *Manager) Pickup(id int64, token string, store func(PickupItem) error) e
 	if drop == nil {
 		return nil
 	}
-	stored := false
+	receipt := newToken()
+	var restore *GroundItem
+	retrying := false
 	defer func() {
-		if stored {
-			m.finished <- pickupCompletion{}
+		if !retrying {
+			// A panic is not evidence of rollback. Release the claim count
+			// without restoring the drop as the panic propagates.
+			m.completePickup(restore)
+		}
+	}()
+	err := store(PickupItem{Receipt: receipt, ItemKey: drop.Item.ID, Name: drop.Item.Name, MaxStack: drop.Item.MaxStack})
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, domain.ErrPickupUncertain) {
+		restore = drop
+		return err
+	}
+	credited, resolveErr := resolve(receipt)
+	if resolveErr != nil {
+		retrying = true
+		go m.retryPickup(drop, receipt, resolve)
+		return err
+	}
+	if credited {
+		return nil
+	}
+	restore = drop
+	return fmt.Errorf("pickup rolled back: %v", err)
+}
+
+func (m *Manager) retryPickup(drop *GroundItem, receipt string, resolve func(string) (bool, error)) {
+	delay := 100 * time.Millisecond
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-m.done:
+			m.completePickup(nil) // Shutting down, still no evidence of rollback.
+			return
+		case <-timer.C:
+		}
+		credited, err := resolve(receipt)
+		if err == nil {
+			if credited {
+				drop = nil
+			}
+			m.completePickup(drop)
 			return
 		}
-		// Restore the actor's original, never data supplied by store.
-		done := make(chan struct{})
-		m.finished <- pickupCompletion{restore: drop, done: done}
-		<-done
-	}()
-	err := store(PickupItem{ItemKey: drop.Item.ID, Name: drop.Item.Name, MaxStack: drop.Item.MaxStack})
-	stored = err == nil
-	return err
+		delay = min(2*delay, 5*time.Second)
+		timer.Reset(delay)
+	}
+}
+
+func (m *Manager) completePickup(restore *GroundItem) {
+	if restore == nil {
+		m.finished <- pickupCompletion{}
+		return
+	}
+	done := make(chan struct{})
+	m.finished <- pickupCompletion{restore: restore, done: done}
+	<-done // The original drop is available again before returning to the caller.
 }
 
 func (m *Manager) UseConsumable(

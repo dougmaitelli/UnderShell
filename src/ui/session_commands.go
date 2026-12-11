@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 
 	tea "charm.land/bubbletea/v2"
@@ -62,16 +63,27 @@ func (m *gameModel) attack() tea.Cmd {
 
 func (m *gameModel) pickup() tea.Cmd {
 	id, token := m.character.ID, m.connection.session.Token
+	inventories := m.repositories.Inventories
 	return func() tea.Msg {
 		var msg pickupResultMsg
+		var receipt string
 		msg.err = m.world.Pickup(id, token, func(item world.PickupItem) error {
 			ctx, cancel := m.databaseContext()
 			defer cancel()
 			var err error
+			receipt = item.Receipt
 			msg.itemName = item.Name
-			msg.inventory, err = m.repositories.Inventories.AddItem(ctx, id, item.ItemKey, item.MaxStack)
+			msg.inventory, err = inventories.StorePickup(ctx, id, receipt, item.ItemKey, item.MaxStack)
 			return err
+		}, func(receipt string) (bool, error) {
+			// Resolution belongs to the world claim, not the terminal that started it.
+			ctx, cancel := context.WithTimeout(context.Background(), databaseOperationTimeout)
+			defer cancel()
+			return inventories.ResolvePickup(ctx, receipt)
 		})
+		if msg.err != nil && m.log != nil {
+			m.log.Error("store picked up item", "character_id", id, "receipt", receipt, "error", msg.err)
+		}
 		return msg
 	}
 }

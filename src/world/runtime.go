@@ -20,7 +20,7 @@ type runtimeState struct {
 	combat  combatSystem
 
 	pendingAreas map[string]bool
-	claims       int // Removed drops whose storage callback has not settled.
+	claims       int // Removed drops still owned by Pickup or its retry worker.
 }
 
 func newRuntimeState(manager *Manager) *runtimeState {

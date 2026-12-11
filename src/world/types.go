@@ -107,6 +107,7 @@ type AttackResult struct {
 
 // PickupItem is the immutable inventory payload of a claimed ground drop.
 type PickupItem struct {
+	Receipt  string // Globally unique per claim, including later claims on a restored drop.
 	ItemKey  string
 	Name     string
 	MaxStack int

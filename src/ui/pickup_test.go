@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -11,6 +12,21 @@ import (
 	"sshrpg/src/repository"
 	"sshrpg/src/world"
 )
+
+// Lose the acknowledgement after the real receipt and inventory transaction commit.
+type losePickupAck struct {
+	repository.InventoryRepository
+	disconnect func()
+}
+
+func (r losePickupAck) StorePickup(ctx context.Context, id int64, receipt, key string, stack int) (*domain.Inventory, error) {
+	inventory, err := r.InventoryRepository.StorePickup(ctx, id, receipt, key, stack)
+	if err == nil {
+		r.disconnect()
+		return inventory, domain.ErrPickupUncertain
+	}
+	return inventory, err
+}
 
 func TestInterruptedPickupSurvivesDiscardedCommandResults(t *testing.T) {
 	db, err := persistence.Open(filepath.Join(t.TempDir(), "game.db"))
@@ -60,11 +76,19 @@ func TestInterruptedPickupSurvivesDiscardedCommandResults(t *testing.T) {
 	first.cancel()
 	cmd()
 
-	// Reconnect, retry, and lose the UI acknowledgment of the successful store
-	// too. Neither rollback nor commitment may require another Update call.
+	// The second transaction commits, but the transport loses both the commit
+	// acknowledgment and the terminal. Resolution must not need the session.
 	second := join()
-	second.pickup()()
-	second.pickup()()
+	second.repositories.Inventories = losePickupAck{inventories, second.cancel}
+	result := second.pickup()().(pickupResultMsg)
+	if result.err != nil || result.inventory == nil || len(result.inventory.Items) != 1 || result.inventory.Items[0].Quantity != 1 {
+		t.Fatalf("lost acknowledgment was not reconciled: %+v", result)
+	}
+	// Discard the result. A new terminal cannot claim the credited drop again.
+	third := join()
+	if retry := third.pickup()().(pickupResultMsg); retry.err != nil || retry.inventory != nil {
+		t.Fatalf("credited drop was still claimable: %+v", retry)
+	}
 	stored, err := inventories.FindOrCreate(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)

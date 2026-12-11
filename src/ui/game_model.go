@@ -224,8 +224,11 @@ func (m *gameModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case pickupResultMsg:
 		m.actions.finishPickup()
 		if msg.err != nil {
-			m.log.Error("store picked up item", "character_id", m.character.ID, "error", msg.err)
 			m.message = "Could not add that item to your inventory."
+			if errors.Is(msg.err, domain.ErrPickupUncertain) {
+				m.message = "Pickup awaiting confirmation. Reconnect to refresh your inventory."
+				return m, m.addEvent(EventView{Kind: world.EventPickup, Message: m.message})
+			}
 			return m, nil
 		}
 		if msg.inventory == nil {

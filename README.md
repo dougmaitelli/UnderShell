@@ -22,23 +22,32 @@ progression are documented separately in [docs/world.md](docs/world.md).
 
 ## Play the public release
 
-The public UnderShell server is available directly over SSH. No game client or
-local installation is required:
+No game client or local server is required. If you already have an SSH key
+you want to play with and it's your client's default, connect directly:
 
 ```sh
-ssh undershell.sh
+ssh undershell.dev
 ```
+
+If you don't have a key or want one just for UnderShell, create it once
+before connecting. Don't overwrite an existing key:
+
+```sh
+mkdir -p -m 700 ~/.ssh
+ssh-keygen -t ed25519 -f ~/.ssh/undershell
+```
+
+Connect with that key each time you play. To select a different existing key,
+substitute its path for `~/.ssh/undershell`:
+
+```sh
+ssh -i ~/.ssh/undershell -o IdentitiesOnly=yes undershell.dev
+```
+
+On your first connection, enter a character name. Keep the private key:
+UnderShell recognizes your character by its SSH key on future connections.
 
 ![Two players encounter slimes beside the river in Green Meadow, as seen in an SSH terminal.](docs/assets/green-meadow.png)
-
-On the first connection, enter a character name to begin. UnderShell associates
-the character with the SSH key used to connect, so use the same key on future
-connections to continue that character. If SSH has multiple keys available,
-select one explicitly:
-
-```sh
-ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes undershell.sh
-```
 
 Use WASD or the arrow keys to move, and press F1 in the game to see the complete
 controls. A terminal at least 46 columns wide and 14 rows tall is recommended.

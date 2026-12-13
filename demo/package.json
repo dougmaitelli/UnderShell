@@ -1,6 +1,9 @@
 {
   "name": "undershell-demo",
   "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "capture": "uv run --no-project --script capture.py",
     "snap": "npm run capture && trailerkit snap video.html --storyboard storyboard.json --out-dir out",
@@ -9,5 +12,10 @@
   "dependencies": {
     "@txyyxb/trailerkit": "0.6.1",
     "gsap": "3.13.0"
+  },
+  "overrides": {
+    "@txyyxb/trailerkit": {
+      "puppeteer-core": "26.1.0"
+    }
   }
 }

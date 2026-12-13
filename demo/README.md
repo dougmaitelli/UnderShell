@@ -8,7 +8,7 @@ fails, rendering stops rather than using old footage.
 ## Build
 
 On Linux or macOS, install the Go toolchain specified in [go.mod](../go.mod),
-OpenSSH (`ssh` and `ssh-keygen`), [uv](https://docs.astral.sh/uv/), Node.js 20+
+OpenSSH (`ssh` and `ssh-keygen`), [uv](https://docs.astral.sh/uv/), Node.js 22.12+
 with npm, Chromium (or Chrome), and ffmpeg with H.264 and AAC encoding support.
 From the repository root:
 

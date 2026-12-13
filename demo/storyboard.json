@@ -18,7 +18,7 @@
     "accent": "#3fae68",
     "display": "sans-serif",
     "ui": "monospace",
-    "logo": "../docs/assets/undershell-logo.svg"
+    "logo": "../docs/assets/logo.png"
   },
   "format": { "width": 1920, "height": 1080, "duration": 36 },
   "music": { "mode": "generate", "bpm": 120, "key": "D", "genre": "trap" },

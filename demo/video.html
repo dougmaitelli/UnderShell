@@ -13,7 +13,7 @@ header,footer{position:absolute;left:84px;right:84px;display:flex;align-items:ce
 header{top:48px;height:72px;border-bottom:2px solid var(--line);padding-bottom:24px}header b{color:var(--green)}footer{bottom:42px;height:70px;border-top:2px solid var(--line);padding-top:22px}.meter{display:flex;gap:8px}.meter i{width:64px;height:9px;background:#405448}.meter .lit{background:var(--green)}
 .scene{position:absolute;inset:144px 84px 148px;visibility:hidden}.eyebrow{color:var(--green);font:700 28px var(--mono);letter-spacing:.12em}.hero{font:900 166px/.89 var(--sans);letter-spacing:-.08em;margin:32px 0}.hero b{color:var(--green)}.word{display:inline-block}
 .cmd{display:inline-flex;align-items:center;gap:22px;font:48px var(--mono);padding:22px 32px;border:2px solid #668775;background:#121e18}.prompt{color:var(--green)}.caret{width:25px;height:48px;background:var(--green);margin-left:-14px}
-#hook{visibility:visible;padding-top:92px}#hook .hero{font-size:140px;line-height:.93}.atlas{position:absolute;right:4px;top:36px;width:795px;height:690px;object-fit:contain;filter:drop-shadow(12px 18px 0 #0c1411)}
+#hook{visibility:visible;padding-top:92px}#hook .hero{font-size:140px;line-height:.93}.hook-logo{position:absolute;right:4px;top:36px;width:795px;height:690px;object-fit:contain}
 .story{position:absolute;left:0;top:168px;width:584px;visibility:hidden}.story h2{font:900 104px/.94 var(--sans);letter-spacing:-.075em;margin:38px 0 42px}.hint{font:32px/1.46 var(--mono);color:#b9c8ba}kbd{font:700 28px var(--mono);border:2px solid #56715e;border-bottom-width:5px;padding:4px 12px;color:var(--green)}
 .monitor{position:absolute;right:0;top:46px;width:1144px;border:2px solid #637d68;background:#0d1214;box-shadow:18px 18px #1e3226}.bar{background:#25392c;color:#d9e8d6;display:flex;justify-content:space-between;align-items:center;padding:0 28px;height:64px;font:25px var(--mono)}.bar strong{color:var(--green)}.glass{position:relative;height:618px;overflow:hidden}.glass pre{position:absolute;left:0;top:0;margin:0;transform-origin:0 0;color:#e5e6df;font:26px/30px var(--mono);font-variant-ligatures:none;white-space:pre}.bottom{height:44px;border-top:1px solid #30463a;padding:8px 24px;font:20px var(--mono);color:#9eb6a4}
 #end{display:grid;place-items:center;text-align:center}#end h1{font:900 152px/.95 var(--sans);letter-spacing:-.08em;margin:25px 0 30px}#end p{font:40px var(--sans);margin:0 0 54px}#cut{position:absolute;inset:0;background:var(--green);transform:scaleX(0);transform-origin:left;z-index:5}
@@ -21,7 +21,7 @@ header{top:48px;height:72px;border-bottom:2px solid var(--line);padding-bottom:2
 </head>
 <body><main class="tk-stage dark"><div class="tk-world"></div><div class="tk-hud">
 <header><span><b>&gt;_</b> UNDERSHELL</span><span>MULTIPLAYER RPG &nbsp;/&nbsp; SSH</span></header>
-<section class="scene" id="hook"><div class="eyebrow">01 &nbsp;/&nbsp; WORLD ATLAS</div><h1 class="hero"><span class="word">A WORLD</span><br><span class="word">OVER</span> <b class="word">SSH.</b></h1><div class="cmd"><span class="prompt">$</span><span id="typed"></span><i class="caret"></i></div><img class="atlas" src="field-atlas.svg" alt="Field atlas of Green Meadow, with its river, bridges and Willowbrook waypoint"></section>
+<section class="scene" id="hook"><div class="eyebrow">01 &nbsp;/&nbsp; WELCOME TO UNDERSHELL</div><h1 class="hero"><span class="word">A WORLD</span><br><span class="word">OVER</span> <b class="word">SSH.</b></h1><div class="cmd"><span class="prompt">$</span><span id="typed"></span><i class="caret"></i></div><img class="hook-logo" src="../docs/assets/logo.png" alt="UnderShell — a mossy stone shell prompt beside a hooded explorer holding a lantern"></section>
 <section class="scene" id="session">
 <div class="story" id="name"><div class="eyebrow">02 &nbsp;/&nbsp; IDENTITY</div><h2>Choose<br>a name.</h2><div class="hint">Your SSH key<br>keeps your character.</div></div>
 <div class="story" id="party"><div class="eyebrow">03 &nbsp;/&nbsp; MULTIPLAYER</div><h2>Meet<br>Moss.</h2><div class="hint"><kbd>T</kbd> &nbsp; Chat</div></div>
@@ -110,9 +110,9 @@ reel.start(() => {
     ),
   );
   tl.fromTo(
-    ".atlas",
-    { rotation: -3, scale: 0.95, y: 22 },
-    { rotation: -0.7, scale: 1, y: 0, duration: 1.35, ease: "power3.out" },
+    ".hook-logo",
+    { scale: 0.95, y: 22 },
+    { scale: 1, y: 0, duration: 1.35, ease: "power3.out" },
     0,
   );
   reel.type("#typed", "ssh undershell.dev", 1, { dur: 1.2 });

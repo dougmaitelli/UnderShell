@@ -7,7 +7,6 @@
     "surface": "cli",
     "evidence": [
       "README.md: public connection command and key-based identity",
-      "content/areas/meadow.json: geography for the opening atlas",
       "content/areas/willowbrook.json and content/quests/slime-supplies.json: shop stock and quest terms",
       "town_scene.py and meadow_scene.py: shopping, quest acceptance, chat, exploration and combat played over local SSH during the build"
     ]
@@ -29,7 +28,7 @@
       "role": "hook",
       "mood": "build",
       "caption": "A WORLD OVER SSH",
-      "shows": "A field atlas of Green Meadow settles into place beside the public SSH command"
+      "shows": "The UnderShell explorer logo settles into place beside the public SSH command"
     },
     {
       "at": 3,

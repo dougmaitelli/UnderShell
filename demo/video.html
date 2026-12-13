@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UnderShell — play over SSH</title>
+<link rel="stylesheet" href="node_modules/@txyyxb/trailerkit/runtime/trailerkit.css">
+<script src="node_modules/gsap/dist/gsap.min.js"></script>
+<script src="node_modules/@txyyxb/trailerkit/runtime/trailerkit.js"></script>
+<script src="out/capture.js"></script>
+<style>
+.tk-stage.dark{--tk-paper:#101817;--tk-ink:#f0f3e8;--green:#8bdfa6;--line:#476254;--mono:'DejaVu Sans Mono',monospace;--sans:'DejaVu Sans',sans-serif;background:radial-gradient(ellipse at 78% 45%,#21362b,transparent 64%),var(--tk-paper);font-family:var(--sans)}
+header,footer{position:absolute;left:84px;right:84px;display:flex;align-items:center;justify-content:space-between;color:#c4d0c5;font:24px var(--mono);letter-spacing:.09em}
+header{top:48px;height:72px;border-bottom:2px solid var(--line);padding-bottom:24px}header b{color:var(--green)}footer{bottom:42px;height:70px;border-top:2px solid var(--line);padding-top:22px}.meter{display:flex;gap:8px}.meter i{width:64px;height:9px;background:#405448}.meter .lit{background:var(--green)}
+.scene{position:absolute;inset:144px 84px 148px;visibility:hidden}.eyebrow{color:var(--green);font:700 28px var(--mono);letter-spacing:.12em}.hero{font:900 166px/.89 var(--sans);letter-spacing:-.08em;margin:32px 0}.hero b{color:var(--green)}.word{display:inline-block}
+.cmd{display:inline-flex;align-items:center;gap:22px;font:48px var(--mono);padding:22px 32px;border:2px solid #668775;background:#121e18}.prompt{color:var(--green)}.caret{width:25px;height:48px;background:var(--green);margin-left:-14px}
+#hook{visibility:visible;padding-top:92px}#hook .hero{font-size:140px;line-height:.93}.atlas{position:absolute;right:4px;top:36px;width:795px;height:690px;object-fit:contain;filter:drop-shadow(12px 18px 0 #0c1411)}
+.story{position:absolute;left:0;top:168px;width:584px;visibility:hidden}.story h2{font:900 104px/.94 var(--sans);letter-spacing:-.075em;margin:38px 0 42px}.hint{font:32px/1.46 var(--mono);color:#b9c8ba}kbd{font:700 28px var(--mono);border:2px solid #56715e;border-bottom-width:5px;padding:4px 12px;color:var(--green)}
+.monitor{position:absolute;right:0;top:46px;width:1144px;border:2px solid #637d68;background:#0d1214;box-shadow:18px 18px #1e3226}.bar{background:#25392c;color:#d9e8d6;display:flex;justify-content:space-between;align-items:center;padding:0 28px;height:64px;font:25px var(--mono)}.bar strong{color:var(--green)}.glass{position:relative;height:618px;overflow:hidden}.glass pre{position:absolute;left:0;top:0;margin:0;transform-origin:0 0;color:#e5e6df;font:26px/30px var(--mono);font-variant-ligatures:none;white-space:pre}.bottom{height:44px;border-top:1px solid #30463a;padding:8px 24px;font:20px var(--mono);color:#9eb6a4}
+#end{display:grid;place-items:center;text-align:center}#end h1{font:900 152px/.95 var(--sans);letter-spacing:-.08em;margin:25px 0 30px}#end p{font:40px var(--sans);margin:0 0 54px}#cut{position:absolute;inset:0;background:var(--green);transform:scaleX(0);transform-origin:left;z-index:5}
+</style>
+</head>
+<body><main class="tk-stage dark"><div class="tk-world"></div><div class="tk-hud">
+<header><span><b>&gt;_</b> UNDERSHELL</span><span>MULTIPLAYER RPG &nbsp;/&nbsp; SSH</span></header>
+<section class="scene" id="hook"><div class="eyebrow">01 &nbsp;/&nbsp; WORLD ATLAS</div><h1 class="hero"><span class="word">A WORLD</span><br><span class="word">OVER</span> <b class="word">SSH.</b></h1><div class="cmd"><span class="prompt">$</span><span id="typed"></span><i class="caret"></i></div><img class="atlas" src="field-atlas.svg" alt="Field atlas of Green Meadow, with its river, bridges and Willowbrook waypoint"></section>
+<section class="scene" id="session">
+<div class="story" id="name"><div class="eyebrow">02 &nbsp;/&nbsp; IDENTITY</div><h2>Choose<br>a name.</h2><div class="hint">Your SSH key<br>keeps your character.</div></div>
+<div class="story" id="party"><div class="eyebrow">03 &nbsp;/&nbsp; MULTIPLAYER</div><h2>Meet<br>Moss.</h2><div class="hint"><kbd>T</kbd> &nbsp; Chat</div></div>
+<div class="monitor"><div class="bar"><strong id="chapter">&gt;_ &nbsp; SSH SESSION</strong><span id="control">WREN / TTY 01</span></div><div class="glass"><pre id="screen"></pre></div><div class="bottom">LOCAL GAME CAPTURE &nbsp;·&nbsp; 76 × 24</div></div></section>
+<section class="scene" id="end"><div><div class="eyebrow">08 &nbsp;/&nbsp; JOIN THE WORLD</div><h1>UnderShell</h1><p>Multiplayer RPG over SSH</p><div class="cmd"><span class="prompt">$</span>ssh undershell.dev</div></div></section>
+<footer><span>FIELD GUIDE &nbsp;/&nbsp; FIRST ENCOUNTER</span><span class="meter"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></footer><div id="cut"></div>
+</div></main>
+<script>
+if (typeof terminalCapture === "undefined") {
+  const message = "Generate gameplay first: npm --prefix demo run capture";
+  const notice = document.createElement("pre");
+  notice.textContent = message;
+  notice.style.color = "white";
+  document.body.replaceChildren(notice);
+  throw new Error(message);
+}
+const reel = Trailerkit.create({
+  style: "hype",
+  duration: 36,
+  score: {
+    genre: "trap",
+    bpm: 120,
+    key: "D",
+    scale: "minor",
+    sections: [
+      { at: 0, mood: "build" },
+      { at: 3, mood: "drive" },
+      { at: 32, mood: "resolve" },
+    ],
+  },
+});
+const { tl, sfx } = reel;
+const palette = document.createElement("style");
+palette.textContent = terminalCapture.css;
+document.head.append(palette);
+
+// The number of movement and combat samples depends on the live encounter.
+function sequence(prefix, start, end) {
+  const frames = Object.keys(terminalCapture.frames).filter((name) =>
+    name.startsWith(prefix),
+  );
+  if (!frames.length) throw new Error(`Missing gameplay sequence: ${prefix}`);
+  return frames.map((frame, i) => [
+    start + ((end - start) * i) / frames.length,
+    frame,
+  ]);
+}
+
+const shots = [
+  [0, "welcome"],
+  [4, "named"],
+  [5, "together"],
+  [5.8, "invite"],
+  [6.8, "reply"],
+  [8, "shopFront"],
+  [9, "shopStock"],
+  [11.5, "shopBought"],
+  [14, "questFront"],
+  [14.75, "questOffer"],
+  [17.25, "questAccepted"],
+  [18, "questJournal"],
+  ...sequence("meadow", 20, 24),
+  ...sequence("battle", 24, 28),
+  [28, "victory"],
+];
+const screenNode = document.querySelector("#screen");
+let last;
+reel.onFrame((t) => {
+  const [, frame] = shots.findLast(([at]) => at <= t);
+  if (frame !== last) {
+    screenNode.innerHTML = terminalCapture.frames[frame]
+      .map((i) => terminalCapture.rows[i])
+      .join("\n");
+    last = frame;
+  }
+});
+reel.start(() => {
+  const show = (selector, t) => tl.set(selector, { visibility: "visible" }, t);
+  const hide = (selector, t) => tl.set(selector, { visibility: "hidden" }, t);
+  const words = document.querySelectorAll(".word");
+  words.forEach((el, i) =>
+    tl.from(
+      el,
+      { opacity: 0, y: 36, duration: 0.18, ease: "power3.out" },
+      i * 0.5,
+    ),
+  );
+  tl.fromTo(
+    ".atlas",
+    { rotation: -3, scale: 0.95, y: 22 },
+    { rotation: -0.7, scale: 1, y: 0, duration: 1.35, ease: "power3.out" },
+    0,
+  );
+  reel.type("#typed", "ssh undershell.dev", 1, { dur: 1.2 });
+  reel.blink(".caret", 0, 3);
+  for (const [i, t] of [0, 3, 5, 8, 14, 20, 24, 32].entries()) {
+    tl.set(document.querySelectorAll(".meter i")[i], { className: "lit" }, t);
+    if (t) {
+      tl.fromTo(
+        "#cut",
+        { scaleX: 0, transformOrigin: "left" },
+        {
+          scaleX: 1,
+          duration: 0.12,
+          ease: "power2.in",
+          immediateRender: false,
+        },
+        t - 0.12,
+      );
+      tl.to(
+        "#cut",
+        {
+          scaleX: 0,
+          transformOrigin: "right",
+          duration: 0.19,
+          ease: "power2.out",
+        },
+        t,
+      );
+      sfx("whoosh", t - 0.15);
+    }
+  }
+  hide("#hook", 3);
+  show("#session", 3);
+  show("#name", 3);
+  tl.set("#screen", { scale: 1.36, x: -240, y: -165 }, 3);
+  tl.to("#screen", { scale: 1.56, x: -356, y: -245, duration: 0.35 }, 3.75);
+  sfx("key", 4);
+  hide("#name", 5);
+  show("#party", 5);
+  tl.set("#screen", { scale: 1.5, x: -314, y: -141 }, 5);
+  tl.to(
+    "#screen",
+    { scale: 1.4, x: -8, y: -300, duration: 0.4, ease: "power2.inOut" },
+    5.6,
+  );
+  sfx("pop", 5.8);
+  sfx("key", 6.8);
+
+  // Expand the viewport once. The camera positions below use the recorded 76×24 grid.
+  hide("#party", 8);
+  tl.set(".monitor", { width: "100%", top: 12 }, 8);
+  tl.set(".glass", { height: 680 }, 8);
+  function chapter(at, title, control) {
+    reel.text("#chapter", at, title);
+    reel.text("#control", at, control);
+  }
+  function shot(at, scale, x, y) {
+    tl.set("#screen", { scale, x, y }, at);
+  }
+  function pan(at, scale, x, y, duration = 0.45) {
+    tl.to("#screen", { scale, x, y, duration, ease: "power2.inOut" }, at);
+  }
+
+  chapter(8, "04 / MIRA'S SHOP", "MOSS  ·  E TO TRADE");
+  shot(8, 1.4, 42, -110);
+  pan(9, 1.48, -4, -208);
+  sfx("key", 9);
+  sfx("chime", 11.5);
+  chapter(14, "05 / ORIN'S REQUEST", "WREN  ·  E TO TALK");
+  shot(14, 1.4, 42, -110);
+  pan(14.75, 1.35, 74, -284);
+  sfx("key", 14.75);
+  sfx("rise", 17.25);
+  shot(18, 1.22, 146, -108);
+  sfx("key", 18);
+
+  chapter(20, "06 / GREEN MEADOW", "W A S D  ·  MOVE");
+  shot(20, 1.15, 184, -82);
+  chapter(24, "07 / SLIME ENCOUNTER", "X  ·  ATTACK");
+  pan(24, 1.88, -258, -126);
+  for (const at of [26, 27, 28]) sfx("click", at);
+  pan(28.45, 1.6, -162, -343, 0.65);
+  sfx("rise", 28.45);
+  hide("#session", 32);
+  show("#end", 32);
+  tl.from("#end h1", { y: 28, duration: 0.45, ease: "power3.out" }, 32);
+  sfx("chime", 32.1);
+});
+</script></body></html>

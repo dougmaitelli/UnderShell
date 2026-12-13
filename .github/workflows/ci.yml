@@ -33,6 +33,7 @@ jobs:
           filters: |
             app:
               - '**'
+              - '!demo/**'
               - '!docs/**'
               - '!screenshots/**'
               - '!*.md'

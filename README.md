@@ -8,6 +8,9 @@ UnderShell is a configurable multiplayer RPG engine that runs over SSH and
 renders its interface in the terminal. Players need only a standard SSH client;
 their public-key fingerprint is their persistent identity.
 
+[Build the gameplay demo locally](demo/README.md) to see a shop purchase, a quest,
+and a slime encounter captured over SSH.
+
 The engine provides:
 
 - A shared, continuously ticking world with connected areas

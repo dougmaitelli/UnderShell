@@ -1,0 +1,120 @@
+{
+  "style": "hype",
+  "product": {
+    "name": "UnderShell",
+    "promise": "Play a shared RPG over SSH",
+    "audience": "Players with an SSH client and a key",
+    "surface": "cli",
+    "evidence": [
+      "README.md: public connection command and key-based identity",
+      "content/areas/meadow.json: geography for the opening atlas",
+      "content/areas/willowbrook.json and content/quests/slime-supplies.json: shop stock and quest terms",
+      "town_scene.py and meadow_scene.py: shopping, quest acceptance, chat, exploration and combat played over local SSH during the build"
+    ]
+  },
+  "brand": {
+    "ink": "#f0f3e8",
+    "paper": "#111718",
+    "accent": "#3fae68",
+    "display": "sans-serif",
+    "ui": "monospace",
+    "logo": "../docs/assets/undershell-logo.svg"
+  },
+  "format": { "width": 1920, "height": 1080, "duration": 36 },
+  "music": { "mode": "generate", "bpm": 120, "key": "D", "genre": "trap" },
+  "beats": [
+    {
+      "at": 0,
+      "end": 3,
+      "role": "hook",
+      "mood": "build",
+      "caption": "A WORLD OVER SSH",
+      "shows": "A field atlas of Green Meadow settles into place beside the public SSH command"
+    },
+    {
+      "at": 3,
+      "end": 5,
+      "role": "moment",
+      "mood": "drive",
+      "caption": "Choose a name",
+      "shows": "Wren names a new character",
+      "camera": "Push in on the name field"
+    },
+    {
+      "at": 5,
+      "end": 8,
+      "role": "moment",
+      "mood": "drive",
+      "caption": "Meet Moss",
+      "shows": "Moss asks 'Meadow next?'; Wren replies 'Lead the way'",
+      "camera": "Pan down to the chat"
+    },
+    {
+      "at": 8,
+      "end": 11.5,
+      "role": "moment",
+      "mood": "drive",
+      "caption": "Mira's shop",
+      "shows": "Moss opens Mira's buy menu; a Minor Health Potion is selected",
+      "camera": "Expand the terminal and frame the buy list"
+    },
+    {
+      "at": 11.5,
+      "end": 14,
+      "role": "proof",
+      "mood": "drive",
+      "shows": "The receipt confirms the purchase and the gold balance drops by the listed price",
+      "camera": "Hold the menu and receipt together"
+    },
+    {
+      "at": 14,
+      "end": 17.25,
+      "role": "moment",
+      "mood": "drive",
+      "caption": "Orin's request",
+      "shows": "Orin offers to pay Wren for Slime Gel",
+      "camera": "Pan from the quest giver to the dialogue"
+    },
+    {
+      "at": 17.25,
+      "end": 20,
+      "role": "proof",
+      "mood": "drive",
+      "shows": "Wren accepts and opens the journal to the active Slime Supplies quest",
+      "camera": "Frame the active entry and its objective"
+    },
+    {
+      "at": 20,
+      "end": 24,
+      "role": "moment",
+      "mood": "drive",
+      "caption": "Green Meadow",
+      "shows": "Wren walks east along the riverbank past Moss and Fern toward a roaming slime",
+      "camera": "Widen the terminal to show the bridge, players and slimes"
+    },
+    {
+      "at": 24,
+      "end": 28,
+      "role": "moment",
+      "mood": "drive",
+      "caption": "Slime encounter",
+      "shows": "Wren closes the gap and swings, bringing down the slime's health",
+      "camera": "Punch in on Wren's attack and the enemy sprite"
+    },
+    {
+      "at": 28,
+      "end": 32,
+      "role": "proof",
+      "mood": "drive",
+      "shows": "The slime disappears on the last hit; the game's event feed confirms the defeat and XP gain",
+      "camera": "Pull back from the slash to the combat events"
+    },
+    {
+      "at": 32,
+      "end": 36,
+      "role": "end",
+      "mood": "resolve",
+      "shows": "UnderShell wordmark and the public join command"
+    }
+  ]
+}

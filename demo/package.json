@@ -1,0 +1,13 @@
+{
+  "name": "undershell-demo",
+  "private": true,
+  "scripts": {
+    "capture": "uv run --no-project --script capture.py",
+    "snap": "npm run capture && trailerkit snap video.html --storyboard storyboard.json --out-dir out",
+    "render": "npm run capture && trailerkit render video.html --out out/undershell-demo.mp4"
+  },
+  "dependencies": {
+    "@txyyxb/trailerkit": "0.6.1",
+    "gsap": "3.13.0"
+  }
+}

@@ -5,7 +5,7 @@ RUN go mod download
 COPY src/ ./src/
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o /sshrpg ./src
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN addgroup -S game && adduser -S -G game game
 WORKDIR /app
 COPY --from=build /sshrpg /usr/local/bin/sshrpg
